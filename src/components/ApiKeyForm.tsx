@@ -81,9 +81,12 @@ export function ProviderPicker({ value, onChange }: { value: Provider; onChange:
               selected ? "border-amber-600 bg-amber-50" : "border-stone-200 bg-white"
             }`}
           >
-            {p === "claude" && (
-              <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-amber-600 px-2 text-[10px] font-bold whitespace-nowrap text-white">
-                מומלץ
+            {p === "gemini" && (
+              <span
+                title="ל-Google AI Studio יש מסלול API חינמי"
+                className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-emerald-600 px-2 text-[11px] font-bold whitespace-nowrap text-white"
+              >
+                חינם
               </span>
             )}
             <span className="block text-base font-extrabold">{info.name}</span>

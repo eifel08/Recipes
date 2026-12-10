@@ -22,7 +22,7 @@ Built with Next.js (App Router, static export), TypeScript, Tailwind CSS, `@goog
   - use **"יש לי חלק"** to enter how much you already have (`חצי`, `1/2`, `0.5`, `2 1/2`, or with a unit, `חצי ליטר`). Only what's missing is added. For example, 2 ליטר − חצי → 1½ ליטר.
 
   Quantities merge with what's already on the list. Items already on the list also have a "יש לי חלק" action: it reduces the amount, or removes the item when you have enough. A ביטול (undo) button reverses it.
-- **Settings (⚙️)**: choose the AI provider (**Claude** — recommended, **Gemini** or **OpenAI**), and add, test, replace or remove a key for each one (you can keep keys for several and switch). Testing lists models only, so it costs nothing. Each provider has an optional preferred model. When no key is saved, the app asks for one on startup; you can skip.
+- **Settings (⚙️)**: choose the AI provider (**Claude**, **Gemini** — marked "חינם" since Google AI Studio has a free API tier — or **OpenAI**), and add, test, replace or remove a key for each one (you can keep keys for several and switch). Testing lists models only, so it costs nothing. Each provider has an optional preferred model. When no key is saved, the app asks for one on startup; you can skip.
 - **PWA**: installable on Android, desktop and iOS (an "התקן אפליקציה" button, with instructions on iOS). Works offline: the service worker precaches the whole app.
 
 ### AI providers (in the browser)
