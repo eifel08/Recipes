@@ -1,5 +1,6 @@
-import { formatAmount, normalizeAmount, parseAmount } from "./amounts";
-import type { Recipe, ShoppingItem } from "./types";
+// Explicit .ts extensions so `node --test` can import this file directly.
+import { formatAmount, normalizeAmount, parseAmount } from "./amounts.ts";
+import type { Recipe, ShoppingItem } from "./types.ts";
 
 export { formatAmount, parseAmount };
 
@@ -179,4 +180,83 @@ export function mergeItems(existing: ShoppingItem[], incoming: ShoppingItem[]): 
       ...(b.manual ? { manual: true } : {}),
     };
   });
+}
+
+/* ------------------------------------------------ partial "have at home" */
+
+/** Splits "2½ + קורט" into its numeric total (2.5) and text parts (["קורט"]). */
+export function splitAmount(amount: string): { numeric: number | null; texts: string[] } {
+  let numeric: number | null = null;
+  const texts: string[] = [];
+  for (const part of normalizeAmount(amount).split(" + ")) {
+    const n = parseAmount(part);
+    if (n != null) numeric = (numeric ?? 0) + n;
+    else if (part.trim()) texts.push(part.trim());
+  }
+  return { numeric, texts };
+}
+
+/** True when the amount has a number we can subtract from ("2 ליטר": yes, "לפי הטעם": no). */
+export function hasNumericAmount(amount: string): boolean {
+  return splitAmount(amount).numeric != null;
+}
+
+export type HaveResult =
+  | {
+      ok: true;
+      /** Quantity the user has, in the item's unit. */
+      have: number;
+      /** What's left to buy ("" when fully covered). */
+      remaining: string;
+      /** True when nothing is left to buy. */
+      covered: boolean;
+    }
+  | { ok: false; error: string };
+
+/** Avoids float noise such as 1.4999999 before formatting. */
+const clean = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * Subtracts a "have at home" quantity typed by the user from an item's amount.
+ * Accepts digits, fractions and Hebrew words ("חצי", "1/2", "0.5", "2 1/2", "שניים וחצי"),
+ * optionally with a unit ("חצי ליטר"), which must match the item's unit.
+ *   subtractHave({ amount: "2", unit: "ליטר" }, "חצי") → { remaining: "1½", covered: false }
+ */
+export function subtractHave(item: { amount: string; unit: string }, input: string): HaveResult {
+  const raw = input.trim();
+  if (!raw) return { ok: false, error: "הקלידו כמה יש לכם, למשל: חצי, 1/2, 0.5" };
+
+  const { numeric, texts } = splitAmount(item.amount);
+  if (numeric == null) return { ok: false, error: "לפריט הזה אין כמות מספרית — סמנו \"יש לי הכל\" במקום." };
+
+  // Let the user type a unit ("חצי ליטר"); it has to match the item's unit.
+  const typed = normalizeIngredient({ amount: raw, unit: "" });
+  if (typed.unit && normalizeUnit(typed.unit) !== normalizeUnit(item.unit)) {
+    return {
+      ok: false,
+      error: item.unit
+        ? `היחידה לא תואמת — הקלידו כמות ב${normalizeUnit(item.unit)}.`
+        : "לפריט הזה אין יחידה — הקלידו מספר בלבד.",
+    };
+  }
+  const have = parseAmount(typed.amount);
+  if (have == null || !Number.isFinite(have)) {
+    return { ok: false, error: "לא הצלחנו להבין את הכמות. נסו: חצי, 1/2, 0.5, 2 1/2" };
+  }
+  if (have < 0) return { ok: false, error: "הכמות לא יכולה להיות שלילית." };
+
+  const left = clean(numeric - have);
+  // Text parts like "קורט" can't be subtracted; they stay on the list when the number is covered.
+  const parts = [...(left > 0 ? [formatAmount(left)] : []), ...texts];
+  return { ok: true, have: clean(have), remaining: parts.join(" + "), covered: parts.length === 0 };
+}
+
+/**
+ * Applies a partial "have at home" amount to a list item.
+ * Returns the updated item, or null when nothing is left to buy.
+ */
+export function applyHaveToItem<T extends ShoppingItem>(item: T, input: string): { item: T | null; result: HaveResult } {
+  const result = subtractHave(item, input);
+  if (!result.ok) return { item, result };
+  return { item: result.covered ? null : { ...item, amount: result.remaining }, result };
 }

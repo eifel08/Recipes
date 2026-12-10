@@ -16,7 +16,11 @@ Built with Next.js (App Router, static export), TypeScript, Tailwind CSS and `@g
 
   Progress survives a refresh.
 - **Timers**: several at once, in a floating bar, with a sound and vibration alarm. They persist across reloads.
-- **Shopping list** (`/shopping/`): "הוסף מתכון לרשימה" lets you pick recipes and tick off **"יש לי בבית"**. Only the rest is added, and quantities are merged with what's already on the list.
+- **Shopping list** (`/shopping/`): "הוסף מתכון לרשימה" lets you pick recipes, then for each ingredient:
+  - mark **"יש לי הכל"** to skip it, or
+  - use **"יש לי חלק"** to enter how much you already have (`חצי`, `1/2`, `0.5`, `2 1/2`, or with a unit, `חצי ליטר`). Only what's missing is added. For example, 2 ליטר − חצי → 1½ ליטר.
+
+  Quantities merge with what's already on the list. Items already on the list also have a "יש לי חלק" action: it reduces the amount, or removes the item when you have enough. A ביטול (undo) button reverses it.
 - **Settings (⚙️)**: add, replace or remove your Gemini API key, test it (it lists the models available to you), and optionally set a preferred model. When no key is saved, the app asks for one on startup; you can skip.
 - **PWA**: installable on Android, desktop and iOS (an "התקן אפליקציה" button, with instructions on iOS). Works offline: the service worker precaches the whole app.
 

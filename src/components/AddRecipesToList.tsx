@@ -4,8 +4,8 @@ import { useState } from "react";
 import Modal from "@/components/Modal";
 import { displayAmount } from "@/lib/amounts";
 import { shoppingStore } from "@/lib/recipes";
-import { aggregateIngredients, mergeItems } from "@/lib/shopping";
-import type { Recipe } from "@/lib/types";
+import { aggregateIngredients, hasNumericAmount, mergeItems, subtractHave, type HaveResult } from "@/lib/shopping";
+import type { Recipe, ShoppingItem } from "@/lib/types";
 
 /**
  * "הוסף מתכון לרשימה": pick recipes → check what you already have at home →
@@ -24,11 +24,25 @@ export default function AddRecipesToList({
   const [stage, setStage] = useState<"pick" | "have">(valid.length ? "have" : "pick");
   const [selected, setSelected] = useState<Set<string>>(new Set(valid));
   const [haveAtHome, setHaveAtHome] = useState<Set<string>>(new Set());
+  /** Partial "have at home" input per item key (only for items with a numeric amount). */
+  const [partial, setPartial] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
 
   const chosen = recipes.filter((r) => selected.has(r.id));
   const items = aggregateIngredients(chosen);
-  const remaining = items.filter((i) => !haveAtHome.has(i.key));
+  // What will actually be added: full "have" items are dropped, partial ones reduced.
+  const partialResults: Record<string, HaveResult> = {};
+  for (const [key, value] of Object.entries(partial)) {
+    const item = items.find((i) => i.key === key);
+    if (item && !haveAtHome.has(key) && value.trim()) partialResults[key] = subtractHave(item, value);
+  }
+  const hasErrors = Object.values(partialResults).some((r) => !r.ok);
+  const remaining: ShoppingItem[] = items.flatMap((i) => {
+    if (haveAtHome.has(i.key)) return [];
+    const r = partialResults[i.key];
+    if (r?.ok) return r.covered ? [] : [{ ...i, amount: r.remaining }];
+    return [i];
+  });
 
   const toggle = <T,>(set: Set<T>, setter: (s: Set<T>) => void, v: T) => {
     const next = new Set(set);
@@ -95,6 +109,7 @@ export default function AddRecipesToList({
         <button
           onClick={() => {
             setHaveAtHome(new Set());
+            setPartial({});
             setStage("have");
           }}
           disabled={selected.size === 0}
@@ -109,53 +124,158 @@ export default function AddRecipesToList({
   return (
     <Modal title="מה כבר יש לכם בבית?" onClose={() => onClose(null)}>
       <p className="mb-1 text-stone-600">
-        סמנו <strong>&quot;יש לי בבית&quot;</strong> ליד מה שלא צריך לקנות. השאר יתווסף לרשימה.
+        סמנו <strong>&quot;יש לי הכל&quot;</strong> כשלא צריך לקנות, או <strong>&quot;יש לי חלק&quot;</strong> כדי להוריד כמות.
       </p>
       <p className="mb-3 text-sm text-stone-500">{chosen.map((r) => r.title).join(" · ")}</p>
 
-      <ul className="mb-4 max-h-[50vh] divide-y divide-stone-200 overflow-y-auto rounded-xl border border-stone-200">
+      <ul className="mb-4 max-h-[55vh] divide-y divide-stone-200 overflow-y-auto rounded-xl border border-stone-200">
         {items.map((item) => {
-          const have = haveAtHome.has(item.key);
+          const haveAll = haveAtHome.has(item.key);
+          const partialOpen = item.key in partial && !haveAll;
+          const result = partialResults[item.key];
+          const canPartial = hasNumericAmount(item.amount);
           return (
-            <li key={item.key}>
-              <label className="flex cursor-pointer items-center gap-3 px-3 py-3">
-                <input
-                  type="checkbox"
-                  checked={have}
-                  onChange={() => toggle(haveAtHome, setHaveAtHome, item.key)}
-                  className="h-6 w-6 shrink-0 accent-emerald-600"
-                  aria-label={`יש לי בבית: ${item.name}`}
-                />
-                <span className={`flex-1 text-lg ${have ? "text-stone-400 line-through" : ""}`}>
+            <li key={item.key} className="px-3 py-3">
+              <div className="flex items-center gap-3">
+                <span className={`min-w-0 flex-1 text-lg ${haveAll || (result?.ok && result.covered) ? "text-stone-400 line-through" : ""}`}>
                   <strong>
                     <span className="num">{displayAmount(item.amount)}</span> {item.unit}
                   </strong>{" "}
                   {item.name}
                 </span>
-                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${have ? "bg-emerald-100 text-emerald-800" : "bg-stone-100 text-stone-500"}`}>
-                  יש לי בבית
-                </span>
-              </label>
+                {canPartial && !haveAll && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPartial((p) => {
+                        const next = { ...p };
+                        if (item.key in next) delete next[item.key];
+                        else next[item.key] = "";
+                        return next;
+                      })
+                    }
+                    aria-expanded={partialOpen}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                      partialOpen ? "bg-amber-200 text-amber-900" : "bg-stone-100 text-stone-600"
+                    }`}
+                  >
+                    יש לי חלק
+                  </button>
+                )}
+                <label
+                  className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
+                    haveAll ? "bg-emerald-100 text-emerald-800" : "bg-stone-100 text-stone-600"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={haveAll}
+                    onChange={() => toggle(haveAtHome, setHaveAtHome, item.key)}
+                    className="h-5 w-5 accent-emerald-600"
+                    aria-label={`יש לי הכל בבית: ${item.name}`}
+                  />
+                  יש לי הכל
+                </label>
+              </div>
+
+              {partialOpen && (
+                <PartialInput
+                  itemName={item.name}
+                  unit={item.unit}
+                  value={partial[item.key]}
+                  onChange={(v) => setPartial((p) => ({ ...p, [item.key]: v }))}
+                  result={result}
+                />
+              )}
             </li>
           );
         })}
       </ul>
 
+      {hasErrors && (
+        <p role="alert" className="mb-2 text-sm font-medium text-red-700">
+          יש כמות שלא הצלחנו להבין — תקנו אותה או סגרו את &quot;יש לי חלק&quot;.
+        </p>
+      )}
       <div className="flex gap-2">
-        <button
-          onClick={() => setStage("pick")}
-          className="rounded-xl bg-stone-100 px-4 py-4 font-semibold"
-        >
+        <button onClick={() => setStage("pick")} className="rounded-xl bg-stone-100 px-4 py-4 font-semibold">
           → מתכונים
         </button>
         <button
           onClick={add}
-          disabled={remaining.length === 0}
+          disabled={remaining.length === 0 || hasErrors}
           className="flex-1 rounded-xl bg-emerald-600 py-4 text-lg font-bold text-white disabled:opacity-40"
         >
           {remaining.length === 0 ? "יש הכל בבית 🎉" : `הוספת ${remaining.length} פריטים לרשימה`}
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** Inline "how much do you have?" field with a live preview of what's left to buy. */
+export function PartialInput({
+  itemName,
+  unit,
+  value,
+  onChange,
+  result,
+  onSubmit,
+  submitLabel,
+}: {
+  itemName: string;
+  unit: string;
+  value: string;
+  onChange: (v: string) => void;
+  result?: HaveResult;
+  onSubmit?: () => void;
+  submitLabel?: string;
+}) {
+  return (
+    <div className="mt-2 rounded-xl bg-amber-50 p-2.5">
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit?.();
+        }}
+      >
+        <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-stone-700">
+          <span className="shrink-0">יש לי:</span>
+          <input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="למשל: חצי, 1/2, 0.5"
+            inputMode="text"
+            dir="auto"
+            autoFocus
+            aria-label={`כמה ${itemName} יש לכם בבית`}
+            className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-base focus:border-amber-500 focus:outline-none"
+          />
+          {unit && <span className="shrink-0 font-semibold">{unit}</span>}
+        </label>
+        {onSubmit && (
+          <button type="submit" className="shrink-0 rounded-lg bg-amber-600 px-3 py-2 text-sm font-bold text-white">
+            {submitLabel ?? "עדכון"}
+          </button>
+        )}
+      </form>
+      {result && (
+        <p
+          aria-live="polite"
+          className={`mt-1.5 text-sm font-medium ${!result.ok ? "text-red-700" : result.covered ? "text-emerald-700" : "text-stone-700"}`}
+        >
+          {!result.ok ? (
+            result.error
+          ) : result.covered ? (
+            "✓ יש מספיק בבית — לא צריך לקנות"
+          ) : (
+            <>
+              צריך לקנות עוד: <strong className="num">{displayAmount(result.remaining)}</strong> {unit}
+            </>
+          )}
+        </p>
+      )}
+    </div>
   );
 }
