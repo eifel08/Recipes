@@ -33,7 +33,7 @@ jobs:
 
       - name: Build static export
         env:
-          NEXT_PUBLIC_BASE_PATH: /recipes
+          NEXT_PUBLIC_BASE_PATH: /Recipes
         run: npm run build
 
       - name: Upload artifact
