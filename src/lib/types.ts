@@ -8,8 +8,11 @@ export interface Ingredient {
 export interface Step {
   stepNumber: number;
   instruction: string;
-  /** Waiting/cooking time mentioned in the step, in minutes; null when none. */
-  durationInMinutes: number | null;
+  /**
+   * @deprecated Timers are detected from `instruction` (see lib/durations.ts).
+   * Kept optional only so recipes saved by older versions still load.
+   */
+  durationInMinutes?: number | null;
 }
 
 /** The structured shape produced by parseRecipe() (Gemini). */

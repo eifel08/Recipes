@@ -6,18 +6,15 @@ import { useState } from "react";
 import { displayAmount } from "@/lib/amounts";
 import { normalizeIngredient } from "@/lib/shopping";
 import { deleteRecipe } from "@/lib/recipes";
-import { startTimer, useTimers } from "@/lib/timers";
 import type { Recipe } from "@/lib/types";
 import { useWakeLock } from "@/lib/useWakeLock";
+import StepTimers, { StepText } from "@/components/StepTimers";
 
 const SIZES = ["text-lg", "text-xl", "text-2xl", "text-3xl"];
-
-export const stepTimerLabel = (recipe: Recipe, stepNumber: number) => `${recipe.title} · שלב ${stepNumber}`;
 
 /** Recipe overview: all ingredients and steps, with per-step timers and the "הכן" entry point. */
 export default function CookingView({ recipe }: { recipe: Recipe }) {
   const router = useRouter();
-  const timers = useTimers();
   const [size, setSize] = useState(1);
   const [haveIngredients, setHaveIngredients] = useState<Set<number>>(new Set());
   const [doneSteps, setDoneSteps] = useState<Set<number>>(new Set());
@@ -123,8 +120,6 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
           {recipe.steps.map((step, i) => {
             const done = doneSteps.has(i);
             const isCurrent = i === currentStep;
-            const label = stepTimerLabel(recipe, step.stepNumber);
-            const running = timers.some((t) => t.label === label && !t.finished);
             return (
               <li
                 key={i}
@@ -142,22 +137,13 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
                   >
                     {done ? "✓" : step.stepNumber}
                   </button>
-                  <p className={`flex-1 leading-relaxed ${textSize} ${done ? "line-through" : ""}`}>{step.instruction}</p>
+                  <p className={`flex-1 leading-relaxed ${textSize} ${done ? "line-through" : ""}`}>
+                    <StepText text={step.instruction} />
+                  </p>
                 </div>
-                {step.durationInMinutes != null && step.durationInMinutes > 0 && (
-                  <button
-                    onClick={() => startTimer(label, step.durationInMinutes! * 60_000)}
-                    className={`ms-13 mt-3 rounded-xl px-4 py-3 text-lg font-bold ${
-                      running
-                        ? "bg-emerald-100 text-emerald-800"
-                        : isCurrent
-                          ? "bg-amber-500 text-stone-900"
-                          : "bg-amber-100 text-amber-900"
-                    }`}
-                  >
-                    {running ? "⏱ טיימר פועל · הפעל נוסף" : `⏱ הפעל טיימר (${step.durationInMinutes} דק׳)`}
-                  </button>
-                )}
+                <div className="ms-13 mt-3 empty:hidden">
+                  <StepTimers recipe={recipe} step={step} emphasize={isCurrent} />
+                </div>
               </li>
             );
           })}

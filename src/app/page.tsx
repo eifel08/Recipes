@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { countTimedSteps } from "@/components/StepTimers";
 import { useRecipes } from "@/lib/recipes";
 import { useHydrated } from "@/lib/store";
 
@@ -60,7 +61,7 @@ export default function LibraryPage() {
           <ul className="space-y-3">
             {visible.map((r) => {
               const isSel = selected.has(r.id);
-              const timed = r.steps.filter((s) => s.durationInMinutes).length;
+              const timed = countTimedSteps(r.steps);
               return (
                 <li
                   key={r.id}

@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { stepTimerLabel } from "@/components/CookingView";
+import StepTimers, { StepText } from "@/components/StepTimers";
 import { displayAmount } from "@/lib/amounts";
 import { normalizeIngredient } from "@/lib/shopping";
-import { formatMs, remainingOf, startTimer, useTimers } from "@/lib/timers";
+import { detectDurations } from "@/lib/durations";
 import type { Recipe } from "@/lib/types";
 import { useWakeLock } from "@/lib/useWakeLock";
 
@@ -222,22 +222,8 @@ function CookStage({
   onBackToPrep: () => void;
   onFinish: () => void;
 }) {
-  const timers = useTimers();
-  const [now, setNow] = useState<number | null>(null);
   const total = recipe.steps.length;
   const current = recipe.steps[step];
-  const label = current ? stepTimerLabel(recipe, current.stepNumber) : "";
-  const running = timers.find((t) => t.label === label);
-
-  // Tick only while this step has a running timer, to show its countdown here too.
-  const hasRunning = Boolean(running && running.endsAt != null);
-  useEffect(() => {
-    if (!hasRunning) return;
-    const tick = () => setNow(Date.now());
-    tick();
-    const id = window.setInterval(tick, 500);
-    return () => window.clearInterval(id);
-  }, [hasRunning]);
 
   if (!current) {
     return (
@@ -251,7 +237,7 @@ function CookStage({
   }
 
   const isLast = step === total - 1;
-  const minutes = current.durationInMinutes;
+  const durations = detectDurations(current.instruction);
 
   return (
     <section>
@@ -266,30 +252,17 @@ function CookStage({
       <ProgressBar value={(step + 1) / total} />
 
       <div className="mt-4 rounded-3xl bg-stone-900 p-6 text-white shadow-xl" aria-live="polite">
-        <p className="text-2xl leading-relaxed font-medium sm:text-3xl">{current.instruction}</p>
+        <p className="text-2xl leading-relaxed font-medium sm:text-3xl">
+          <StepText text={current.instruction} />
+        </p>
 
-        {minutes != null && minutes > 0 && (
+        {durations.length > 0 && (
           <div className="mt-6 rounded-2xl bg-amber-500/15 p-4 ring-2 ring-amber-400">
             <p className="mb-3 text-lg font-semibold text-amber-200">
-              ⏱ בשלב זה יש להמתין <span className="tabular-nums">{minutes}</span> דקות
+              ⏱ בשלב זה יש להמתין {durations.map((d) => d.label).join(" ואז ")}
+              {durations.length > 1 && <span className="block text-sm font-normal text-amber-100/80">אפשר להפעיל כל טיימר בנפרד</span>}
             </p>
-            {running && !running.finished ? (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-4xl font-bold tabular-nums">
-                  <span className="num">{now != null ? formatMs(remainingOf(running, now)) : "…"}</span>
-                </span>
-                <span className="text-sm text-amber-100">{running.endsAt == null ? "מושהה" : "הטיימר פועל"}</span>
-              </div>
-            ) : running?.finished ? (
-              <p className="text-2xl font-bold text-red-300">הזמן נגמר! ⏰</p>
-            ) : (
-              <button
-                onClick={() => startTimer(label, minutes * 60_000)}
-                className="w-full rounded-xl bg-amber-500 py-4 text-2xl font-extrabold text-stone-900 active:scale-[0.99]"
-              >
-                הפעל טיימר ל-{minutes} דקות
-              </button>
-            )}
+            <StepTimers recipe={recipe} step={current} size="large" />
           </div>
         )}
       </div>
@@ -321,7 +294,7 @@ function CookStage({
               i === step ? "bg-amber-600 text-white" : i < step ? "bg-emerald-100 text-emerald-800" : "bg-stone-200 text-stone-600"
             }`}
           >
-            {s.durationInMinutes ? "⏱" : i + 1}
+            {detectDurations(s.instruction).length ? "⏱" : i + 1}
           </button>
         ))}
       </nav>

@@ -38,14 +38,12 @@ const RECIPE_SCHEMA = {
         type: "object",
         properties: {
           stepNumber: { type: "integer" },
-          instruction: { type: "string" },
-          durationInMinutes: {
-            type: ["integer", "null"],
-            description:
-              "Minutes of waiting/cooking/baking/resting/chilling explicitly mentioned in this step, else null.",
+          instruction: {
+            type: "string",
+            description: 'Step text. Keep any time in the text as number + unit, e.g. "לאפות 25 דקות".',
           },
         },
-        required: ["stepNumber", "instruction", "durationInMinutes"],
+        required: ["stepNumber", "instruction"],
       },
     },
   },
@@ -59,7 +57,7 @@ Rules:
 - Split each ingredient into name, amount and unit. Use "" for a missing unit.
 - amount: write numbers as digits and fractions, converting Hebrew number words ("חצי" → "1/2", "שתי" → "2", "כוס וחצי" → amount "1 1/2", unit "כוס"). If no amount is given, use "1". Keep non-numeric amounts like "קורט" or "לפי הטעם" as written.
 - Split the method into short, ordered steps numbered from 1.
-- durationInMinutes: if a step mentions a specific waiting, cooking, baking, resting, rising or chilling time, convert it to whole minutes ("שעה" = 60, "חצי שעה" = 30, "שעה וחצי" = 90, "רבע שעה" = 15, "overnight" = 480). For a range ("20-25 דקות") use the upper bound. Otherwise null.
+- Keep every time mentioned in a step INSIDE the step text, as a number + unit word, e.g. "לאפות 25 דקות", "לתת לנוח חצי שעה", "לבשל שעה וחצי", "לערבב 30 שניות". The app detects timers from the step text, so never drop, round or move a time out of the text. Do not invent times that are not in the recipe.
 - If the input contains no recipe, return an empty title and empty arrays.`;
 
 function normalize(raw: unknown): ParsedRecipe {
@@ -78,13 +76,7 @@ function normalize(raw: unknown): ParsedRecipe {
       )
       .filter((i) => i.name),
     steps: steps
-      .map((s: Record<string, unknown>) => {
-        const d = Number(s?.durationInMinutes);
-        return {
-          instruction: String(s?.instruction ?? "").trim(),
-          durationInMinutes: s?.durationInMinutes != null && Number.isFinite(d) && d > 0 ? Math.round(d) : null,
-        };
-      })
+      .map((s: Record<string, unknown>) => ({ instruction: String(s?.instruction ?? "").trim() }))
       .filter((s) => s.instruction)
       .map((s, idx) => ({ stepNumber: idx + 1, ...s })),
   };

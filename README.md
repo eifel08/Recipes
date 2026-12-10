@@ -8,10 +8,11 @@ Built with Next.js (App Router, static export), TypeScript, Tailwind CSS and `@g
 
 - **Add a recipe** (`/add/`): photo or camera (up to 4 images) or pasted text or a `.txt` file. Gemini returns structured JSON that you review before saving. You can also type a recipe in by hand.
 - **Amounts are normalized**: Hebrew number words become numbers (`חצי` → `1/2`, `שניים וחצי` → `2 1/2`). A unit written inside the amount is split out (`כוס וחצי` → `1 1/2` + `כוס`). A missing amount defaults to `1`.
-- **Recipe page** (`/recipe/?id=…`): large text, screen wake lock, and a one-tap timer on each step that mentions a time.
+- **Timers come from the step text**: no separate duration field. Every time a step mentions is detected and highlighted, and it gets its own one-tap timer button. Examples: "לאפות כ-25 דקות", "חצי שעה", "שעה וחצי", "שלושים שניות", "שעה ו-20 דקות", "20-25 דקות". This works the same for recipes parsed by Gemini and for ones you type or edit, and the editor previews the timers it found. See `src/lib/durations.ts`.
+- **Recipe page** (`/recipe/?id=…`): large text, screen wake lock, highlighted times and a timer button for each one.
 - **"הכן" guided mode** (`/recipe/?id=…&mode=prepare`):
   1. Ingredient checklist.
-  2. One step at a time, with next/previous buttons, progress, and a large "start timer" button on timed steps.
+  2. One step at a time, with next/previous buttons and progress. When the current step mentions a time, it shows a large "start timer" button for each time, and the countdown appears right on the step.
 
   Progress survives a refresh.
 - **Timers**: several at once, in a floating bar, with a sound and vibration alarm. They persist across reloads.
@@ -36,6 +37,7 @@ Built with Next.js (App Router, static export), TypeScript, Tailwind CSS and `@g
 npm install
 npm run dev          # http://localhost:3000 (the service worker is disabled in dev)
 npm run lint
+npm test             # unit tests for Hebrew duration detection (Node's built-in test runner)
 ```
 
 ## Build & host (static)
@@ -105,10 +107,12 @@ src/components/                UI: AppHeader, GlobalModals (settings / API-key p
                                CookingView, PrepareMode ("הכן"), AddRecipesToList, TimerDrawer, …
 src/lib/gemini.ts              Model discovery, retries, fallback chain, Hebrew errors
 src/lib/parseRecipe.ts         Schema + prompt + response normalization
+src/lib/durations.ts           Detects durations in step text (Hebrew number words, fractions, ranges…)
 src/lib/amounts.ts             Hebrew number words, fractions, default "1"
 src/lib/shopping.ts            Units, ingredient normalization, aggregation & merging
 src/lib/install.ts             beforeinstallprompt / iOS detection / standalone detection
 src/lib/store.ts, recipes.ts, settings.ts, timers.ts   localStorage-backed stores
 public/sw.js                   Service worker (precache list injected by scripts/generate-sw-precache.mjs)
 public/icons/                  App icons (SVG source + PNG / maskable / apple-touch)
+tests/durations.test.mjs       Duration-detection test cases (positive and look-alike negatives)
 ```

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { detectDurations } from "@/lib/durations";
 import { normalizeIngredient } from "@/lib/shopping";
 import type { Ingredient, ParsedRecipe, Step } from "@/lib/types";
 
@@ -21,7 +22,9 @@ export default function RecipeEditor({
     initial.ingredients.length ? initial.ingredients : [{ name: "", amount: "", unit: "" }],
   );
   const [steps, setSteps] = useState<Step[]>(
-    initial.steps.length ? initial.steps : [{ stepNumber: 1, instruction: "", durationInMinutes: null }],
+    initial.steps.length
+      ? initial.steps.map(({ stepNumber, instruction }) => ({ stepNumber, instruction }))
+      : [{ stepNumber: 1, instruction: "" }],
   );
 
   const setIng = (i: number, patch: Partial<Ingredient>) =>
@@ -38,7 +41,7 @@ export default function RecipeEditor({
         .filter((i) => i.name),
       steps: steps
         .filter((s) => s.instruction.trim())
-        .map((s, idx) => ({ ...s, instruction: s.instruction.trim(), stepNumber: idx + 1 })),
+        .map((s, idx) => ({ stepNumber: idx + 1, instruction: s.instruction.trim() })),
     });
   }
 
@@ -96,7 +99,10 @@ export default function RecipeEditor({
       </section>
 
       <section>
-        <h2 className="mb-2 text-lg font-bold">אופן ההכנה</h2>
+        <h2 className="mb-1 text-lg font-bold">אופן ההכנה</h2>
+        <p className="mb-2 text-sm text-stone-500">
+          כתבו זמנים בתוך הטקסט (למשל &quot;לאפות 25 דקות&quot;, &quot;חצי שעה&quot;, &quot;שעה וחצי&quot;) — הטיימרים יזוהו אוטומטית.
+        </p>
         <ol className="space-y-3">
           {steps.map((s, i) => (
             <li key={i} className="rounded-xl border border-stone-200 bg-white p-3">
@@ -117,27 +123,13 @@ export default function RecipeEditor({
                 rows={3}
                 className={`${input} w-full`}
               />
-              <label className="mt-2 flex items-center gap-2 text-sm text-stone-600">
-                ⏱ זמן (דקות):
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  value={s.durationInMinutes ?? ""}
-                  onChange={(e) => {
-                    const v = parseInt(e.target.value, 10);
-                    setStep(i, { durationInMinutes: Number.isFinite(v) && v > 0 ? v : null });
-                  }}
-                  placeholder="—"
-                  className={`${input} w-24`}
-                />
-              </label>
+              <DurationPreview text={s.instruction} />
             </li>
           ))}
         </ol>
         <button
           type="button"
-          onClick={() => setSteps((p) => [...p, { stepNumber: p.length + 1, instruction: "", durationInMinutes: null }])}
+          onClick={() => setSteps((p) => [...p, { stepNumber: p.length + 1, instruction: "" }])}
           className="mt-2 font-semibold text-amber-700"
         >
           + הוספת שלב
@@ -155,5 +147,21 @@ export default function RecipeEditor({
         )}
       </div>
     </form>
+  );
+}
+
+/** Live preview of the timers that will be detected from the step text. */
+function DurationPreview({ text }: { text: string }) {
+  const durations = detectDurations(text);
+  if (durations.length === 0) return null;
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-stone-600" aria-live="polite">
+      <span>טיימר יזוהה:</span>
+      {durations.map((d, i) => (
+        <span key={i} className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+          ⏱ {d.label}
+        </span>
+      ))}
+    </p>
   );
 }
