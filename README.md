@@ -16,7 +16,7 @@ Open http://localhost:3000 (on a phone on the same network, use your computer's 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | yes | Server-side key for `/api/parse-recipe`. Get one at https://aistudio.google.com/apikey |
-| `GEMINI_MODEL` | no | Overrides the default model `gemini-3.8-flash` |
+| `GEMINI_MODEL` | no | Tried first; then `gemini-3.8-flash`, then fallbacks `gemini-4-hydrogen` and `gemini-3.8-flash-lite` |
 
 `.env.local` is git-ignored (`.env*` in `.gitignore`).
 
@@ -37,6 +37,7 @@ src/app/recipes/[id]/CookingView.tsx Cooking mode
 src/app/recipes/[id]/edit/          Edit a saved recipe
 src/app/shopping/page.tsx           Shopping list
 src/app/api/parse-recipe/route.ts   Gemini parsing (structured JSON output)
+src/lib/gemini.ts                   Retries (503/429, backoff), model fallback, Hebrew error messages
 src/components/TimerDrawer.tsx      Floating multi-timer drawer
 src/lib/types.ts                    Shared TypeScript interfaces
 src/lib/shopping.ts                 Ingredient aggregation

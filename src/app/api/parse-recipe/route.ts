@@ -1,8 +1,7 @@
-import { ApiError, GoogleGenAI, type Part } from "@google/genai";
+import type { Part } from "@google/genai";
+import { GeminiError, generateWithFallback, userFacingError } from "@/lib/gemini";
 import type { ParseRecipeRequest, ParseRecipeResponse, ParsedRecipe } from "@/lib/types";
 
-// Override with GEMINI_MODEL in .env.local if Google renames or retires this model.
-const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_IMAGES = 4;
 const MAX_TEXT_CHARS = 30_000;
 const MAX_IMAGE_BASE64_CHARS = 8_000_000; // ~6 MB per image after base64
@@ -90,9 +89,10 @@ function normalize(raw: unknown): ParsedRecipe {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return json({ ok: false, error: "GEMINI_API_KEY חסר בשרת. הוסיפו אותו לקובץ ‎.env.local והפעילו מחדש." }, 500);
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    console.error("[parse-recipe] GEMINI_API_KEY is not set");
+    const { message, status } = userFacingError("missing_key");
+    return json({ ok: false, error: message }, status);
   }
 
   let body: ParseRecipeRequest;
@@ -122,10 +122,9 @@ export async function POST(request: Request) {
       : "Extract the recipe from the attached image(s).",
   });
 
+  let raw: string;
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const result = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || DEFAULT_MODEL,
+    ({ text: raw } = await generateWithFallback({
       contents: [{ role: "user", parts }],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
@@ -133,26 +132,32 @@ export async function POST(request: Request) {
         responseJsonSchema: RECIPE_SCHEMA,
         temperature: 0.2,
       },
-    });
-
-    const raw = result.text;
-    if (!raw) return json({ ok: false, error: "המודל לא החזיר תשובה. נסו שוב." }, 502);
-
-    const recipe = normalize(JSON.parse(raw));
-    if (!recipe.title && recipe.ingredients.length === 0 && recipe.steps.length === 0) {
-      return json({ ok: false, error: "לא זוהה מתכון בקלט." }, 422);
-    }
-    return json({ ok: true, recipe });
+    }));
   } catch (err) {
-    console.error("parse-recipe failed", err);
-    if (err instanceof ApiError) {
-      if (err.status === 429) return json({ ok: false, error: "חרגתם ממכסת ה-API החינמית. נסו שוב בעוד דקה." }, 429);
-      if (err.status === 404) return json({ ok: false, error: "המודל לא נמצא. בדקו את GEMINI_MODEL." }, 502);
-      if (err.status === 400 || err.status === 403) {
-        return json({ ok: false, error: "הבקשה ל-Gemini נדחתה. בדקו את מפתח ה-API." }, 502);
-      }
+    if (err instanceof GeminiError) {
+      console.error(
+        `[parse-recipe] Gemini failed [${err.kind}]${err.status ? ` status=${err.status}` : ""}${
+          err.model ? ` lastModel=${err.model}` : ""
+        }\n  cause: ${err.message}${err.attempts.length ? `\n  attempts: ${err.attempts.join(" | ")}` : ""}`,
+      );
+      const { message, status } = userFacingError(err.kind);
+      const headers = status === 503 || status === 429 ? { "Retry-After": "60" } : undefined;
+      return Response.json({ ok: false, error: message } satisfies ParseRecipeResponse, { status, headers });
     }
-    if (err instanceof SyntaxError) return json({ ok: false, error: "תשובת המודל לא הייתה JSON תקין. נסו שוב." }, 502);
-    return json({ ok: false, error: "שגיאה בעיבוד המתכון. נסו שוב." }, 500);
+    console.error("[parse-recipe] unexpected error calling Gemini", err);
+    const { message, status } = userFacingError("unknown");
+    return json({ ok: false, error: message }, status);
   }
+
+  let recipe: ParsedRecipe;
+  try {
+    recipe = normalize(JSON.parse(raw));
+  } catch (err) {
+    console.error("[parse-recipe] model returned invalid JSON", err, raw.slice(0, 500));
+    return json({ ok: false, error: "תשובת המודל לא הייתה JSON תקין. נסו שוב." }, 502);
+  }
+  if (!recipe.title && recipe.ingredients.length === 0 && recipe.steps.length === 0) {
+    return json({ ok: false, error: "לא זוהה מתכון בקלט. ודאו שהתמונה ברורה ומכילה מתכון." }, 422);
+  }
+  return json({ ok: true, recipe });
 }
