@@ -17,12 +17,23 @@ export default function Modal({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Callers often pass an inline `onClose` (a new function every render). Keep the latest
+  // one in a ref so the mount effect below never re-runs: re-running it moved focus back to
+  // the first control on every keystroke, which scrolled lists to the top and stole focus.
+  const onCloseRef = useRef(onClose);
+  const dismissibleRef = useRef(dismissible);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    dismissibleRef.current = dismissible;
+  });
+
+  // Mount only: initial focus, Escape to close, lock page scroll; undone on unmount.
   useEffect(() => {
     const prevFocus = document.activeElement as HTMLElement | null;
     const first = panelRef.current?.querySelector<HTMLElement>("input, textarea, button:not([data-close])");
-    first?.focus();
+    first?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissible) onClose();
+      if (e.key === "Escape" && dismissibleRef.current) onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
@@ -30,9 +41,9 @@ export default function Modal({
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
-      prevFocus?.focus?.();
+      prevFocus?.focus?.({ preventScroll: true });
     };
-  }, [onClose, dismissible]);
+  }, []);
 
   return (
     <div

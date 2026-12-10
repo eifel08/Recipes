@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Modal from "@/components/Modal";
 import { displayAmount } from "@/lib/amounts";
 import { shoppingStore } from "@/lib/recipes";
@@ -231,6 +231,19 @@ export function PartialInput({
   onSubmit?: () => void;
   submitLabel?: string;
 }) {
+  // Focus once when opened, without the browser's focus-scroll (iOS centres the field,
+  // which made the list jump). Only nudge it into view if it's actually out of sight.
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const box = el.getBoundingClientRect();
+    const scroller = el.closest("ul") ?? document.documentElement;
+    const view = scroller.getBoundingClientRect();
+    if (box.bottom > view.bottom || box.top < view.top) el.scrollIntoView({ block: "nearest" });
+  }, []);
+
   return (
     <div className="mt-2 rounded-xl bg-amber-50 p-2.5">
       <form
@@ -248,7 +261,7 @@ export function PartialInput({
             placeholder="למשל: חצי, 1/2, 0.5"
             inputMode="text"
             dir="auto"
-            autoFocus
+            ref={inputRef}
             aria-label={`כמה ${itemName} יש לכם בבית`}
             className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-base focus:border-amber-500 focus:outline-none"
           />
