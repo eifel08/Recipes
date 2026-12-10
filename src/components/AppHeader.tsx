@@ -8,7 +8,8 @@ import { openModal } from "@/lib/ui";
 
 export default function AppHeader() {
   const hydrated = useHydrated();
-  const { apiKey } = useSettings();
+  const settings = useSettings();
+  const apiKey = settings.keys[settings.provider];
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 bg-stone-50/95 pt-[env(safe-area-inset-top)] backdrop-blur">
       <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-4">

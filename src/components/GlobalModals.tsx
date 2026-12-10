@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import ApiKeyForm, { HowToGetKey } from "@/components/ApiKeyForm";
+import ApiKeyForm, { checkKey, HowToGetKey, KeyExplainer, ProviderPicker, StatusLine, type TestStatus } from "@/components/ApiKeyForm";
 import Modal from "@/components/Modal";
-import { getModelReport, GeminiError, userFacingError } from "@/lib/gemini";
+import { PROVIDERS, type Provider } from "@/lib/ai";
 import { isIOS, promptInstall, useInstallState } from "@/lib/install";
-import { maskKey, saveSettings, useSettings } from "@/lib/settings";
+import { hasAnyKey, maskKey, saveKey, saveModel, setProvider, useSettings } from "@/lib/settings";
 import { useHydrated } from "@/lib/store";
 import { closeModal, openModal, useModal } from "@/lib/ui";
 
@@ -15,14 +15,15 @@ const SKIP_KEY = "apiKeyPrompt:skipped";
 export default function GlobalModals() {
   const modal = useModal();
   const hydrated = useHydrated();
-  const { apiKey } = useSettings();
+  const settings = useSettings();
+  const anyKey = hasAnyKey(settings);
 
-  // Startup prompt: no key saved and not skipped in this browser session.
+  // Startup prompt: no key saved for any provider and not skipped in this browser session.
   useEffect(() => {
-    if (!hydrated || apiKey) return;
+    if (!hydrated || anyKey) return;
     if (sessionStorage.getItem(SKIP_KEY)) return;
     openModal("apiKeyPrompt");
-  }, [hydrated, apiKey]);
+  }, [hydrated, anyKey]);
 
   if (modal === "settings") return <SettingsModal />;
   if (modal === "installHelp") return <InstallHelpModal />;
@@ -31,6 +32,8 @@ export default function GlobalModals() {
 }
 
 function ApiKeyPromptModal() {
+  const settings = useSettings();
+  const [provider, setLocalProvider] = useState<Provider>(settings.provider);
   const skip = () => {
     sessionStorage.setItem(SKIP_KEY, "1");
     closeModal();
@@ -38,11 +41,13 @@ function ApiKeyPromptModal() {
   return (
     <Modal title="ברוכים הבאים! 👋" onClose={skip}>
       <p className="mb-3 text-lg leading-relaxed text-stone-700">
-        כדי לזהות מתכונים מתמונות וטקסט, האפליקציה משתמשת ב-Google Gemini עם מפתח API אישי שלכם.
+        כדי לזהות מתכונים מתמונות, מטקסט ומקישורים, האפליקציה משתמשת בבינה מלאכותית. בחרו ספק והדביקו מפתח API אישי.
       </p>
       <div className="space-y-4">
-        <HowToGetKey />
-        <ApiKeyForm submitLabel="שמירה והתחלה" onSaved={closeModal} />
+        <ProviderPicker value={provider} onChange={setLocalProvider} />
+        <KeyExplainer />
+        <HowToGetKey provider={provider} />
+        <ApiKeyForm key={provider} provider={provider} submitLabel="בדיקה, שמירה והתחלה" onSaved={() => closeModal()} />
         <button onClick={skip} className="w-full py-2 text-lg font-semibold text-stone-600 underline">
           דלג לעת עתה
         </button>
@@ -55,104 +60,25 @@ function ApiKeyPromptModal() {
 function SettingsModal() {
   const settings = useSettings();
   const installState = useInstallState();
-  const [model, setModel] = useState(settings.model);
-  const [status, setStatus] = useState<{ kind: "idle" | "loading" | "ok" | "error"; text?: string; chain?: string[] }>({
-    kind: "idle",
-  });
-
-  async function test() {
-    setStatus({ kind: "loading" });
-    try {
-      const report = await getModelReport({ apiKey: settings.apiKey, model: settings.model }, true);
-      setStatus({
-        kind: "ok",
-        text: report.catalogAvailable
-          ? `המפתח תקין ✓ — ${"generateContentModels" in report.catalog ? (report.catalog.generateContentModels?.length ?? 0) : 0} מודלים זמינים.`
-          : "המפתח תקין ✓ (לא ניתן היה לקבל את רשימת המודלים, ייעשה שימוש ברשימת ברירת המחדל).",
-        chain: report.chain,
-      });
-    } catch (err) {
-      setStatus({
-        kind: "error",
-        text: err instanceof GeminiError ? userFacingError(err.kind) : "הבדיקה נכשלה. ודאו שיש חיבור לאינטרנט.",
-      });
-    }
-  }
+  const provider = settings.provider;
+  const info = PROVIDERS[provider];
+  const key = settings.keys[provider];
 
   return (
     <Modal title="הגדרות ⚙️" onClose={closeModal}>
       <section className="space-y-3">
-        <h3 className="text-lg font-bold">מפתח Gemini API</h3>
-        {settings.apiKey ? (
-          <div className="flex items-center justify-between gap-2 rounded-xl bg-stone-100 p-3">
-            <span className="font-mono text-sm" dir="ltr">
-              {maskKey(settings.apiKey)}
-            </span>
-            <button
-              onClick={() => {
-                if (confirm("למחוק את מפתח ה-API מהמכשיר?")) {
-                  saveSettings({ apiKey: "" });
-                  setStatus({ kind: "idle" });
-                }
-              }}
-              className="rounded-lg px-3 py-1.5 text-sm font-semibold text-red-600 hover:bg-red-50"
-            >
-              מחיקה
-            </button>
-          </div>
-        ) : (
-          <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">לא נשמר מפתח — זיהוי מתכונים לא יעבוד.</p>
-        )}
-        <ApiKeyForm onSaved={() => setStatus({ kind: "idle" })} />
-        {!settings.apiKey && <HowToGetKey />}
-
-        {settings.apiKey && (
-          <div>
-            <button
-              onClick={test}
-              disabled={status.kind === "loading"}
-              className="w-full rounded-xl border-2 border-stone-300 py-3 font-semibold disabled:opacity-50"
-            >
-              {status.kind === "loading" ? "בודק…" : "בדיקת המפתח והמודלים"}
-            </button>
-            {status.text && (
-              <p
-                role="status"
-                className={`mt-2 rounded-xl p-3 text-sm ${status.kind === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}
-              >
-                {status.text}
-                {status.chain && (
-                  <span className="mt-1 block text-xs text-stone-600" dir="ltr">
-                    {status.chain.join(" → ")}
-                  </span>
-                )}
-              </p>
-            )}
-          </div>
-        )}
+        <h3 className="text-lg font-bold">ספק הבינה המלאכותית</h3>
+        <ProviderPicker value={provider} onChange={setProvider} />
+        <p className="text-sm text-stone-600">
+          זיהוי מתכונים ישתמש ב-<strong>{info.name}</strong> ({info.note}). אפשר לשמור מפתחות לכמה ספקים ולעבור ביניהם.
+        </p>
+        <ProviderKeySection key={provider} provider={provider} savedKey={key} savedModel={settings.models[provider]} />
       </section>
 
       <details className="mt-5 rounded-xl border border-stone-200 p-3">
-        <summary className="cursor-pointer font-semibold">מתקדם: מודל מועדף</summary>
-        <p className="my-2 text-sm text-stone-600">
-          השאירו ריק לשימוש ברשימת ברירת המחדל (gemini-3.8-flash ← gemini-4-hydrogen ← gemini-2.5-flash ← …).
-        </p>
-        <div className="flex gap-2">
-          <input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="gemini-2.5-flash"
-            dir="ltr"
-            autoCapitalize="off"
-            spellCheck={false}
-            className="min-w-0 flex-1 rounded-xl border border-stone-300 px-3 py-2 font-mono focus:border-amber-500 focus:outline-none"
-          />
-          <button
-            onClick={() => saveSettings({ model: model.trim() })}
-            className="rounded-xl bg-stone-900 px-4 font-semibold text-white"
-          >
-            שמירה
-          </button>
+        <summary className="cursor-pointer font-semibold">מה ההבדל בין מפתח API למנוי?</summary>
+        <div className="mt-2">
+          <KeyExplainer />
         </div>
       </details>
 
@@ -162,6 +88,85 @@ function SettingsModal() {
         </section>
       )}
     </Modal>
+  );
+}
+
+/** Key status, replace/delete, test and model override for one provider. */
+function ProviderKeySection({ provider, savedKey, savedModel }: { provider: Provider; savedKey: string; savedModel: string }) {
+  const info = PROVIDERS[provider];
+  const [model, setModel] = useState(savedModel);
+  const [status, setStatus] = useState<TestStatus>({ kind: "idle" });
+
+  async function test() {
+    setStatus({ kind: "loading", text: "בודק…" });
+    setStatus(await checkKey(provider, savedKey, savedModel));
+  }
+
+  return (
+    <div className="space-y-3">
+      {savedKey ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-stone-100 p-3">
+          <span className="font-mono text-sm" dir="ltr">
+            {maskKey(savedKey)}
+          </span>
+          <button
+            onClick={() => {
+              if (confirm(`למחוק את מפתח ${info.name} מהמכשיר?`)) {
+                saveKey(provider, "", false);
+                setStatus({ kind: "idle" });
+              }
+            }}
+            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-red-600 hover:bg-red-50"
+          >
+            מחיקה
+          </button>
+        </div>
+      ) : (
+        <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-700">
+          לא נשמר מפתח ל-{info.name} — זיהוי מתכונים לא יעבוד עד שתדביקו מפתח או תבחרו ספק אחר.
+        </p>
+      )}
+
+      {savedKey && (
+        <div>
+          <button
+            onClick={test}
+            disabled={status.kind === "loading"}
+            className="w-full rounded-xl border-2 border-stone-300 py-3 font-semibold disabled:opacity-50"
+          >
+            {status.kind === "loading" ? "בודק…" : "בדיקת המפתח"}
+          </button>
+          <StatusLine status={status} />
+        </div>
+      )}
+
+      <ApiKeyForm provider={provider} onSaved={() => setStatus({ kind: "idle" })} />
+      {!savedKey && <HowToGetKey provider={provider} />}
+
+      <details className="rounded-xl border border-stone-200 p-3">
+        <summary className="cursor-pointer font-semibold">מתקדם: מודל מועדף ל-{info.name}</summary>
+        <p className="my-2 text-sm text-stone-600">
+          השאירו ריק לשימוש ברשימת ברירת המחדל:{" "}
+          <span dir="ltr" className="font-mono text-xs">
+            {info.defaultModels.join(" → ")}
+          </span>
+        </p>
+        <div className="flex gap-2">
+          <input
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder={info.defaultModels[0]}
+            dir="ltr"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="min-w-0 flex-1 rounded-xl border border-stone-300 px-3 py-2 font-mono focus:border-amber-500 focus:outline-none"
+          />
+          <button onClick={() => saveModel(provider, model)} className="rounded-xl bg-stone-900 px-4 font-semibold text-white">
+            שמירה
+          </button>
+        </div>
+      </details>
+    </div>
   );
 }
 

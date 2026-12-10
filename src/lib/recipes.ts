@@ -18,9 +18,9 @@ export function useRecipe(id: string) {
   return recipesStore.useValue().find((r) => r.id === id);
 }
 
-export function addRecipe(parsed: ParsedRecipe, source: Recipe["source"]): Recipe {
+export function addRecipe(parsed: ParsedRecipe, source: Recipe["source"], sourceUrl?: string): Recipe {
   const now = Date.now();
-  const recipe: Recipe = { ...parsed, id: newId(), createdAt: now, updatedAt: now, source };
+  const recipe: Recipe = { ...parsed, id: newId(), createdAt: now, updatedAt: now, source, ...(sourceUrl ? { sourceUrl } : {}) };
   recipesStore.set((prev) => [recipe, ...prev]);
   return recipe;
 }

@@ -69,6 +69,16 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
       </div>
 
       <h1 className="mb-1 text-3xl leading-tight font-extrabold">{recipe.title}</h1>
+      {recipe.sourceUrl && (
+        <a
+          href={recipe.sourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mb-1 inline-block max-w-full truncate text-sm font-semibold text-amber-700 underline"
+        >
+          🔗 מקור: <span dir="ltr">{hostOf(recipe.sourceUrl)}</span>
+        </a>
+      )}
       <p className="mb-4 min-h-5 text-sm text-stone-500">{wakeLock && "🔆 המסך יישאר דלוק בזמן הבישול"}</p>
 
       <Link
@@ -151,4 +161,12 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
       </section>
     </article>
   );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }

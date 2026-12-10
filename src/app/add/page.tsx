@@ -5,13 +5,21 @@ import { useRouter } from "next/navigation";
 import RecipeEditor from "@/components/RecipeEditor";
 import { addRecipe } from "@/lib/recipes";
 import { fileToCompressedBase64 } from "@/lib/image";
+import { PROVIDERS } from "@/lib/ai";
 import { parseRecipe } from "@/lib/parseRecipe";
 import { useSettings } from "@/lib/settings";
+import { fetchRecipePage, normalizeUrl, UrlImportError } from "@/lib/urlImport";
 import { useHydrated } from "@/lib/store";
 import type { ParsedRecipe, Recipe } from "@/lib/types";
 import { openModal } from "@/lib/ui";
 
-type Mode = "image" | "text";
+type Mode = "image" | "text" | "url";
+
+const TABS: { mode: Mode; label: string }[] = [
+  { mode: "image", label: "📷 תמונה" },
+  { mode: "text", label: "📝 טקסט" },
+  { mode: "url", label: "🔗 קישור" },
+];
 
 export default function AddRecipePage() {
   const router = useRouter();
@@ -21,9 +29,13 @@ export default function AddRecipePage() {
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [text, setText] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [url, setUrl] = useState("");
+  const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ recipe: ParsedRecipe; source: Recipe["source"] } | null>(null);
+  const [draft, setDraft] = useState<{ recipe: ParsedRecipe; source: Recipe["source"]; sourceUrl?: string } | null>(null);
+  const loading = stage !== null;
+  const provider = PROVIDERS[settings.provider];
+  const apiKey = settings.keys[settings.provider];
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const txtRef = useRef<HTMLInputElement>(null);
@@ -44,6 +56,16 @@ export default function AddRecipePage() {
     setPreviews((p) => p.filter((_, idx) => idx !== i));
   }
 
+  async function pasteUrl() {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) setUrl(clip.trim());
+      setError(null);
+    } catch {
+      setError("לא ניתן לקרוא מהלוח. הדביקו את הקישור ידנית (לחיצה ארוכה ← הדבק).");
+    }
+  }
+
   async function loadTxt(list: FileList | null) {
     const f = list?.[0];
     if (!f) return;
@@ -53,22 +75,33 @@ export default function AddRecipePage() {
 
   async function parse() {
     setError(null);
-    if (!settings.apiKey) {
+    if (!apiKey) {
       openModal("settings");
       return;
     }
-    setLoading(true);
+    const recognizing = `מזהה את המתכון עם ${provider.name}… (עשוי לקחת עד דקה)`;
     try {
-      const input =
-        mode === "image"
-          ? { images: await Promise.all(files.map((f) => fileToCompressedBase64(f))) }
-          : { text };
-      const recipe = await parseRecipe(settings, input);
-      setDraft({ recipe, source: mode });
+      if (mode === "url") {
+        setStage("מוריד את הדף…");
+        const page = await fetchRecipePage(url, (s) =>
+          setStage(s === "jina" ? "מוריד את הדף…" : "הדרך הראשונה לא הצליחה, מנסה דרך חלופית…"),
+        );
+        setStage(page.structured ? `נמצא מתכון בדף! מתרגם ומסדר עם ${provider.name}…` : recognizing);
+        const recipe = await parseRecipe(settings, { text: page.text, pageUrl: page.url });
+        setDraft({ recipe, source: "url", sourceUrl: page.url });
+      } else {
+        setStage(mode === "image" ? "מכין את התמונות…" : recognizing);
+        const input =
+          mode === "image" ? { images: await Promise.all(files.map((f) => fileToCompressedBase64(f))) } : { text };
+        setStage(recognizing);
+        const recipe = await parseRecipe(settings, input);
+        setDraft({ recipe, source: mode });
+      }
     } catch (e) {
+      if (!(e instanceof UrlImportError)) console.error(e);
       setError(e instanceof Error ? e.message : "שגיאה לא צפויה.");
     } finally {
-      setLoading(false);
+      setStage(null);
     }
   }
 
@@ -82,7 +115,7 @@ export default function AddRecipePage() {
           submitLabel="שמירה לספר המתכונים"
           onCancel={() => setDraft(null)}
           onSubmit={(r) => {
-            const saved = addRecipe(r, draft.source);
+            const saved = addRecipe(r, draft.source, draft.sourceUrl);
             router.push(`/recipe/?id=${encodeURIComponent(saved.id)}`);
           }}
         />
@@ -90,15 +123,18 @@ export default function AddRecipePage() {
     );
   }
 
-  const canParse = mode === "image" ? files.length > 0 : text.trim().length > 0;
+  const canParse =
+    mode === "image" ? files.length > 0 : mode === "text" ? text.trim().length > 0 : normalizeUrl(url) !== null;
 
   return (
     <div>
       <h1 className="mb-4 text-2xl font-bold">הוספת מתכון</h1>
 
-      {hydrated && !settings.apiKey && (
+      {hydrated && !apiKey && (
         <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
-          <p className="mb-2 font-semibold text-amber-950">כדי לזהות מתכונים אוטומטית צריך מפתח Gemini API (חינמי).</p>
+          <p className="mb-2 font-semibold text-amber-950">
+            כדי לזהות מתכונים אוטומטית צריך מפתח API של {provider.name} (או של ספק אחר — Claude, ‏Gemini או OpenAI).
+          </p>
           <button onClick={() => openModal("settings")} className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white">
             ⚙️ הוספת מפתח
           </button>
@@ -106,21 +142,61 @@ export default function AddRecipePage() {
         </div>
       )}
 
-      <div className="mb-4 grid grid-cols-2 rounded-xl bg-stone-200 p-1" role="tablist">
-        {(["image", "text"] as const).map((m) => (
+      <div className="mb-4 grid grid-cols-3 rounded-xl bg-stone-200 p-1" role="tablist">
+        {TABS.map(({ mode: m, label }) => (
           <button
             key={m}
             role="tab"
             aria-selected={mode === m}
-            onClick={() => setMode(m)}
+            disabled={loading}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
             className={`rounded-lg py-3 text-lg font-semibold ${mode === m ? "bg-white shadow" : "text-stone-600"}`}
           >
-            {m === "image" ? "📷 תמונה" : "📝 טקסט"}
+            {label}
           </button>
         ))}
       </div>
 
-      {mode === "image" ? (
+      {mode === "url" ? (
+        <section className="space-y-3">
+          <label className="block">
+            <span className="mb-1 block font-semibold text-stone-700">ייבוא מקישור</span>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                inputMode="url"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canParse && !loading) void parse();
+                }}
+                placeholder="https://…"
+                dir="ltr"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
+                className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 py-3 text-base focus:border-amber-500 focus:outline-none"
+              />
+              <button type="button" onClick={pasteUrl} className="rounded-xl bg-stone-200 px-3 font-semibold">
+                📋 הדבקה
+              </button>
+            </div>
+          </label>
+          {url.trim() && !normalizeUrl(url) && (
+            <p className="text-sm font-medium text-red-700">זה לא נראה כמו קישור תקין.</p>
+          )}
+          <p className="text-sm leading-relaxed text-stone-500">
+            הדביקו קישור לדף מתכון מכל אתר — גם באנגלית. המתכון יתורגם לעברית. הדף מורד דרך שירות קריאה ציבורי (Jina Reader,
+            ואם הוא נכשל — AllOrigins), כך שאתרים שדורשים התחברות לא ייתמכו.
+          </p>
+        </section>
+      ) : mode === "image" ? (
         <section className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -205,17 +281,28 @@ export default function AddRecipePage() {
       )}
 
       {error && (
-        <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 font-medium text-red-700">
-          {error}
-        </p>
+        <div role="alert" className="mt-4 rounded-xl bg-red-50 p-3 font-medium text-red-700">
+          <p>{error}</p>
+          {mode === "url" && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button onClick={() => setMode("text")} className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-stone-800 shadow-sm">
+                📝 הדבקת טקסט
+              </button>
+              <button onClick={() => setMode("image")} className="rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-stone-800 shadow-sm">
+                📷 העלאת צילום מסך
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       <button
         onClick={parse}
         disabled={!canParse || loading}
+        aria-live="polite"
         className="mt-6 w-full rounded-xl bg-amber-600 py-4 text-xl font-bold text-white shadow-lg disabled:opacity-40"
       >
-        {loading ? "מעבד את המתכון… (עשוי לקחת עד דקה)" : "✨ זיהוי מתכון"}
+        {loading ? stage : mode === "url" ? "🔗 ייבוא המתכון" : "✨ זיהוי מתכון"}
       </button>
 
       <button

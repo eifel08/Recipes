@@ -15,7 +15,7 @@ export interface Step {
   durationInMinutes?: number | null;
 }
 
-/** The structured shape produced by parseRecipe() (Gemini). */
+/** The structured shape produced by parseRecipe() (any AI provider). */
 export interface ParsedRecipe {
   title: string;
   ingredients: Ingredient[];
@@ -26,7 +26,9 @@ export interface Recipe extends ParsedRecipe {
   id: string;
   createdAt: number;
   updatedAt: number;
-  source: "image" | "text" | "manual";
+  source: "image" | "text" | "manual" | "url";
+  /** The web page the recipe was imported from (source "url"). */
+  sourceUrl?: string;
 }
 
 export interface ShoppingItem {
