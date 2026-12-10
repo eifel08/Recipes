@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { InstallButton } from "@/components/GlobalModals";
+import { TimerButton } from "@/components/TimerDrawer";
 import { useSettings } from "@/lib/settings";
 import { useHydrated } from "@/lib/store";
 import { openModal } from "@/lib/ui";
@@ -18,6 +19,7 @@ export default function AppHeader() {
         </Link>
         <div className="flex items-center gap-2">
           <InstallButton />
+          <TimerButton />
           <button
             onClick={() => openModal("settings")}
             className="relative flex h-10 w-10 items-center justify-center rounded-full text-xl hover:bg-stone-200"

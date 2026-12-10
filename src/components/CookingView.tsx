@@ -8,6 +8,7 @@ import { normalizeIngredient } from "@/lib/shopping";
 import { deleteRecipe } from "@/lib/recipes";
 import type { Recipe } from "@/lib/types";
 import { useWakeLock } from "@/lib/useWakeLock";
+import ShareRecipeModal from "@/components/ShareRecipeModal";
 import StepTimers, { StepText } from "@/components/StepTimers";
 
 const SIZES = ["text-lg", "text-xl", "text-2xl", "text-3xl"];
@@ -18,6 +19,7 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
   const [size, setSize] = useState(1);
   const [haveIngredients, setHaveIngredients] = useState<Set<number>>(new Set());
   const [doneSteps, setDoneSteps] = useState<Set<number>>(new Set());
+  const [sharing, setSharing] = useState(false);
   const wakeLock = useWakeLock(true);
   const id = recipe.id;
 
@@ -32,11 +34,12 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
 
   return (
     <article>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <Link href="/" className="rounded-lg px-2 py-2 text-stone-600">
+      {sharing && <ShareRecipeModal recipes={[recipe]} onClose={() => setSharing(false)} />}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <Link href="/" className="shrink-0 rounded-lg px-2 py-2 whitespace-nowrap text-stone-600">
           → חזרה
         </Link>
-        <div className="flex items-center gap-1">
+        <div className="ms-auto flex items-center gap-1">
           <button
             onClick={() => setSize((s) => Math.max(0, s - 1))}
             className="h-11 w-11 rounded-lg bg-white text-base font-bold shadow-sm"
@@ -50,6 +53,14 @@ export default function CookingView({ recipe }: { recipe: Recipe }) {
             aria-label="הגדלת טקסט"
           >
             א+
+          </button>
+          <button
+            onClick={() => setSharing(true)}
+            className="flex h-11 w-11 items-center justify-center rounded-lg bg-white text-xl shadow-sm"
+            aria-label="שיתוף מתכון"
+            title="שיתוף מתכון"
+          >
+            <span aria-hidden>📤</span>
           </button>
           <Link href={`/edit/?id=${encodeURIComponent(id)}`} className="flex h-11 items-center rounded-lg bg-white px-3 font-semibold shadow-sm">
             עריכה

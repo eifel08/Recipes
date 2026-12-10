@@ -16,7 +16,8 @@ Built with Next.js (App Router, static export), TypeScript, Tailwind CSS, `@goog
   2. One step at a time, with next/previous buttons and progress. When the current step mentions a time, it shows a large "start timer" button for each time, and the countdown appears right on the step.
 
   Progress survives a refresh.
-- **Timers**: several at once, in a floating bar, with a sound and vibration alarm. They persist across reloads.
+- **Timers**: several at once, with a sound and vibration alarm; they persist across reloads. A small round ⏱ button in the header, next to ⚙️, opens the timers panel. While a timer runs, the button shows the time left inside a progress ring (plus a count when there are several), and it pulses red with 🔔 when one finishes; a ringing timer also opens the panel by itself.
+- **Share a recipe ("שיתוף מתכון")**: 📤 on the recipe page or on a library card, or select several recipes and tap "📤 שיתוף". The share sheet offers **שתף בווטסאפ** (`wa.me` with a Hebrew message), **העתק קישור** and, on phones, the system share sheet. There's no server: the recipe itself (title, ingredients, steps, source link) is compressed (deflate) and base64url-encoded into the link's hash, `https://<host>/<base>/#share=…`, so it works on any static host and never 404s. A typical recipe makes a link of about 300 characters. Opening the link shows a preview with **"הוסף לספר המתכונים"**; it saves into the recipient's own book (marked as a copy if the title already exists). Links are validated as untrusted input (size limits, types, only `http(s)` source links), and broken or truncated links show a clear Hebrew message. See `src/lib/share.ts`.
 - **Shopping list** (`/shopping/`): "הוסף מתכון לרשימה" lets you pick recipes, then for each ingredient:
   - mark **"יש לי הכל"** to skip it, or
   - use **"יש לי חלק"** to enter how much you already have (`חצי`, `1/2`, `0.5`, `2 1/2`, or with a unit, `חצי ליטר`). Only what's missing is added. For example, 2 ליטר − חצי → 1½ ליטר.
@@ -133,6 +134,7 @@ src/lib/providers/             claude.ts, openai.ts, retry.ts (backoff + model f
 src/lib/gemini.ts              Gemini: model discovery, retries, fallback chain
 src/lib/parseRecipe.ts         Schema + prompts (photo/text, web page → Hebrew) + response normalization
 src/lib/urlImport.ts           Link import: Jina Reader → AllOrigins, JSON-LD Recipe, HTML → text
+src/lib/share.ts               Share links: compact payload, deflate + base64url, validation, WhatsApp message
 src/lib/durations.ts           Detects durations in step text (Hebrew number words, fractions, ranges…)
 src/lib/amounts.ts             Hebrew number words, fractions, default "1"
 src/lib/shopping.ts            Units, ingredient normalization, aggregation & merging
@@ -144,4 +146,5 @@ tests/durations.test.mjs       Duration-detection test cases (positive and look-
 tests/shopping.test.mjs        "Have at home" quantity math
 tests/providers.test.mjs       Claude / OpenAI adapters and retry loop (fetch mocked)
 tests/urlImport.test.mjs       Link import: URL handling, JSON-LD, HTML → text, fallback order
+tests/share.test.mjs           Share links: round trip, malformed / truncated / oversized payloads
 ```

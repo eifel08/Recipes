@@ -26,7 +26,7 @@ export interface Recipe extends ParsedRecipe {
   id: string;
   createdAt: number;
   updatedAt: number;
-  source: "image" | "text" | "manual" | "url";
+  source: "image" | "text" | "manual" | "url" | "shared";
   /** The web page the recipe was imported from (source "url"). */
   sourceUrl?: string;
 }

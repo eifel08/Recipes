@@ -27,3 +27,21 @@ export function useModal(): Modal {
 
 /** The site's base path (set at build time for hosting under a sub-folder, e.g. GitHub Pages). */
 export const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
+/** Whether the timers panel (opened from the header's timer button) is open. */
+let timersOpen = false;
+const timerListeners = new Set<() => void>();
+export function setTimersOpen(open: boolean | ((prev: boolean) => boolean)) {
+  timersOpen = typeof open === "function" ? open(timersOpen) : open;
+  timerListeners.forEach((l) => l());
+}
+export function useTimersOpen(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      timerListeners.add(l);
+      return () => timerListeners.delete(l);
+    },
+    () => timersOpen,
+    () => false,
+  );
+}

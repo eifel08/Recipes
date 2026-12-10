@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import ApiKeyForm, { checkKey, HowToGetKey, KeyExplainer, ProviderPicker, StatusLine, type TestStatus } from "@/components/ApiKeyForm";
 import Modal from "@/components/Modal";
+import { isShareLinkOpen } from "@/components/SharedRecipeImporter";
 import { PROVIDERS, type Provider } from "@/lib/ai";
 import { isIOS, promptInstall, useInstallState } from "@/lib/install";
 import { hasAnyKey, maskKey, saveKey, saveModel, setProvider, useSettings } from "@/lib/settings";
@@ -22,6 +23,8 @@ export default function GlobalModals() {
   useEffect(() => {
     if (!hydrated || anyKey) return;
     if (sessionStorage.getItem(SKIP_KEY)) return;
+    // Opened from a shared recipe link: let the recipient see the recipe first.
+    if (isShareLinkOpen()) return;
     openModal("apiKeyPrompt");
   }, [hydrated, anyKey]);
 
@@ -260,13 +263,17 @@ export function InstallButton({ variant = "chip" }: { variant?: "chip" | "block"
   return (
     <button
       onClick={onClick}
+      aria-label="התקן אפליקציה"
+      title="התקן אפליקציה"
       className={
         variant === "chip"
-          ? "flex h-10 items-center gap-1 rounded-full bg-amber-100 px-3 text-sm font-bold text-amber-900"
+          ? "flex h-10 shrink-0 items-center gap-1 rounded-full bg-amber-100 px-3 text-sm font-bold whitespace-nowrap text-amber-900"
           : "w-full rounded-xl bg-emerald-600 py-3 text-lg font-bold text-white"
       }
     >
-      <span aria-hidden>📲</span> התקן אפליקציה
+      <span aria-hidden>📲</span>
+      {/* On narrow phones the header chip shows only the icon, to leave room for the timer button. */}
+      <span className={variant === "chip" ? "hidden min-[380px]:inline" : undefined}>התקן אפליקציה</span>
     </button>
   );
 }

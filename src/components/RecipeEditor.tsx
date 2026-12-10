@@ -136,7 +136,7 @@ export default function RecipeEditor({
         </button>
       </section>
 
-      <div className="sticky bottom-[calc(8.5rem+env(safe-area-inset-bottom))] flex gap-2">
+      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] flex gap-2">
         <button type="submit" className="flex-1 rounded-xl bg-amber-600 py-4 text-lg font-bold text-white shadow-lg">
           {submitLabel}
         </button>

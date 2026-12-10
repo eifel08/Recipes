@@ -4,6 +4,7 @@ import AppHeader from "@/components/AppHeader";
 import BottomNav from "@/components/BottomNav";
 import GlobalModals from "@/components/GlobalModals";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
+import SharedRecipeImporter from "@/components/SharedRecipeImporter";
 import TimerDrawer from "@/components/TimerDrawer";
 import { INSTALL_CAPTURE_SCRIPT } from "@/lib/install";
 import "./globals.css";
@@ -46,10 +47,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-full bg-stone-50 text-stone-900">
         <AppHeader />
-        <main className="mx-auto max-w-2xl px-4 pt-4 pb-44">{children}</main>
+        <main className="mx-auto max-w-2xl px-4 pt-4 pb-28">{children}</main>
         <TimerDrawer />
         <BottomNav />
         <GlobalModals />
+        <SharedRecipeImporter />
         <ServiceWorkerRegister />
       </body>
     </html>
