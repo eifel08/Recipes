@@ -4,20 +4,179 @@
  */
 import { ApiError, GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
-const PRIMARY_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash-lite"];
+/**
+ * Preferred order after GEMINI_MODEL. The newest models come first; the 2.x
+ * models are long-standing production models with free-tier quota, so they
+ * keep parsing working when the newer ones are overloaded (503) or missing (404).
+ */
+const PREFERRED_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+];
 
-const ATTEMPTS_PER_MODEL = 3;
+/** Attempts per model while other models remain; the last model in the chain gets ATTEMPTS_LAST_MODEL. */
+const ATTEMPTS_BEFORE_FALLBACK = 2;
+const ATTEMPTS_LAST_MODEL = 3;
 const BASE_DELAY_MS = 800;
 const MAX_DELAY_MS = 8_000;
 const REQUEST_TIMEOUT_MS = 60_000;
+const LIST_TIMEOUT_MS = 10_000;
 /** Stop starting new attempts after this long, so the client isn't left hanging. */
 const TOTAL_BUDGET_MS = 90_000;
+const CATALOG_TTL_MS = 60 * 60_000; // re-list models hourly
+const CATALOG_RETRY_MS = 60_000; // after a failed list, retry listing in a minute
+const NOT_FOUND_TTL_MS = 30 * 60_000; // skip a model that 404'd for 30 minutes
+/** Extra models discovered via models.list() that may be appended to the chain. */
+const MAX_DISCOVERED = 3;
 
-/** Order: GEMINI_MODEL (if set) → gemini-3.8-flash → fallbacks, without duplicates. */
+/** Static order: GEMINI_MODEL (if set) → PREFERRED_MODELS, without duplicates. */
 export function modelCandidates(): string[] {
-  const env = process.env.GEMINI_MODEL?.trim();
-  return [...new Set([env, PRIMARY_MODEL, ...FALLBACK_MODELS].filter((m): m is string => Boolean(m)))];
+  const env = process.env.GEMINI_MODEL?.trim().replace(/^models\//, "");
+  return [...new Set([env, ...PREFERRED_MODELS].filter((m): m is string => Boolean(m)))];
+}
+
+export interface CatalogModel {
+  id: string;
+  displayName?: string;
+  inputTokenLimit?: number;
+}
+
+interface Catalog {
+  fetchedAt: number;
+  /** Models that support generateContent, keyed by id ("gemini-2.5-flash"). null when listing failed. */
+  models: Map<string, CatalogModel> | null;
+  error?: string;
+}
+
+// Module-level caches: live for the lifetime of the server process.
+let catalog: Catalog | null = null;
+let catalogPromise: Promise<Catalog> | null = null;
+const notFoundUntil = new Map<string, number>();
+
+/** Lists models that support generateContent, cached for an hour. Never throws. */
+export async function getModelCatalog(ai: GoogleGenAI, force = false): Promise<Catalog> {
+  const now = Date.now();
+  if (!force && catalog) {
+    const ttl = catalog.models ? CATALOG_TTL_MS : CATALOG_RETRY_MS;
+    if (now - catalog.fetchedAt < ttl) return catalog;
+  }
+  if (catalogPromise) return catalogPromise;
+
+  catalogPromise = (async (): Promise<Catalog> => {
+    try {
+      const models = new Map<string, CatalogModel>();
+      const pager = await ai.models.list({ config: { pageSize: 100, httpOptions: { timeout: LIST_TIMEOUT_MS } } });
+      for await (const m of pager) {
+        if (!m.name || !m.supportedActions?.includes("generateContent")) continue;
+        const id = m.name.replace(/^models\//, "");
+        models.set(id, { id, displayName: m.displayName, inputTokenLimit: m.inputTokenLimit });
+      }
+      console.info(`[gemini] models.list: ${models.size} models support generateContent`);
+      return { fetchedAt: Date.now(), models };
+    } catch (err) {
+      console.warn(`[gemini] models.list failed, using static fallback chain: ${describe(err)}`);
+      return { fetchedAt: Date.now(), models: null, error: describe(err) };
+    }
+  })();
+
+  try {
+    catalog = await catalogPromise;
+    return catalog;
+  } finally {
+    catalogPromise = null;
+  }
+}
+
+/** General-purpose text+image models worth trying when the preferred ones fail. */
+function isGeneralFlashModel(id: string): boolean {
+  return (
+    /^gemini-[\d.]+-flash(-lite)?(-\d{3})?$/.test(id) || /^gemini-[\d.]+-flash(-lite)?-latest$/.test(id)
+  );
+}
+
+function versionOf(id: string): number {
+  return parseFloat(id.match(/^gemini-([\d.]+)/)?.[1] ?? "0");
+}
+
+export interface ModelChain {
+  chain: string[];
+  /** Why each configured model was dropped, for logs and /api/models. */
+  skipped: { model: string; reason: string }[];
+  discovered: string[];
+  catalogAvailable: boolean;
+}
+
+/**
+ * Builds the ordered list of models to try:
+ * GEMINI_MODEL → preferred models that models.list() confirms exist → a few other
+ * general "flash" models from the catalog. Models that 404'd recently are skipped.
+ * If listing failed, the static chain is used as-is.
+ */
+export async function resolveModelChain(ai: GoogleGenAI): Promise<ModelChain> {
+  const { models } = await getModelCatalog(ai);
+  const now = Date.now();
+  const skipped: ModelChain["skipped"] = [];
+  const chain: string[] = [];
+
+  for (const id of modelCandidates()) {
+    const until = notFoundUntil.get(id);
+    if (until && until > now) {
+      skipped.push({ model: id, reason: "returned 404 recently" });
+      continue;
+    }
+    if (models && !models.has(id)) {
+      skipped.push({ model: id, reason: "not listed by models.list() for this API key" });
+      continue;
+    }
+    chain.push(id);
+  }
+
+  const discovered: string[] = [];
+  if (models) {
+    const extras = [...models.keys()]
+      .filter((id) => isGeneralFlashModel(id) && !chain.includes(id) && !(notFoundUntil.get(id)! > now))
+      .sort((a, b) => versionOf(b) - versionOf(a) || a.length - b.length)
+      .slice(0, MAX_DISCOVERED);
+    discovered.push(...extras);
+    chain.push(...extras);
+  }
+
+  // Never end up with nothing to try: fall back to the static chain.
+  if (chain.length === 0) chain.push(...modelCandidates());
+
+  return { chain, skipped, discovered, catalogAvailable: Boolean(models) };
+}
+
+function rememberNotFound(model: string) {
+  notFoundUntil.set(model, Date.now() + NOT_FOUND_TTL_MS);
+  catalog?.models?.delete(model);
+}
+
+/** Snapshot for the /api/models diagnostic endpoint. */
+export async function getModelReport(refresh = false) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new GeminiError("missing_key", "GEMINI_API_KEY is not set");
+  const ai = new GoogleGenAI({ apiKey });
+  const cat = await getModelCatalog(ai, refresh);
+  const resolved = await resolveModelChain(ai);
+  const now = Date.now();
+  return {
+    envModel: process.env.GEMINI_MODEL?.trim() || null,
+    preferred: PREFERRED_MODELS,
+    ...resolved,
+    recentlyNotFound: [...notFoundUntil.entries()]
+      .filter(([, until]) => until > now)
+      .map(([model, until]) => ({ model, retryAfterSeconds: Math.round((until - now) / 1000) })),
+    catalog: cat.models
+      ? {
+          fetchedAt: new Date(cat.fetchedAt).toISOString(),
+          generateContentModels: [...cat.models.values()].sort((a, b) => a.id.localeCompare(b.id)),
+        }
+      : { fetchedAt: new Date(cat.fetchedAt).toISOString(), error: cat.error ?? "unavailable" },
+  };
 }
 
 export type GeminiErrorKind =
@@ -148,8 +307,16 @@ export async function generateWithFallback(
   const failures: Classified[] = [];
   let last: { c: Classified; model: string; err: unknown } | null = null;
 
-  for (const model of modelCandidates()) {
-    for (let attempt = 1; attempt <= ATTEMPTS_PER_MODEL; attempt++) {
+  const { chain, skipped } = await resolveModelChain(ai);
+  if (skipped.length) {
+    console.info(`[gemini] skipping: ${skipped.map((s) => `${s.model} (${s.reason})`).join(", ")}`);
+  }
+
+  for (const [index, model] of chain.entries()) {
+    const isLast = index === chain.length - 1;
+    const maxAttempts = isLast ? ATTEMPTS_LAST_MODEL : ATTEMPTS_BEFORE_FALLBACK;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const res = await ai.models.generateContent({ ...request, model });
         const text = res.text;
@@ -173,14 +340,16 @@ export async function generateWithFallback(
         last = { c, model, err };
         failures.push(c);
         log.push(`${model}#${attempt} ${c.kind}${c.status ? ` (${c.status})` : ""}`);
-        console.warn(`[gemini] ${model} attempt ${attempt}/${ATTEMPTS_PER_MODEL} failed [${c.kind}]: ${describe(err)}`);
+        console.warn(`[gemini] ${model} attempt ${attempt}/${maxAttempts} failed [${c.kind}]: ${describe(err)}`);
 
         if (!c.retry && !c.fallback) {
           // Key or request problem: no other model will fix it.
           throw new GeminiError(c.kind, describe(err), c.status, model, log);
         }
+        if (c.kind === "model_not_found") rememberNotFound(model);
+
         const outOfTime = Date.now() - started > TOTAL_BUDGET_MS;
-        if (!c.retry || attempt === ATTEMPTS_PER_MODEL || outOfTime) break;
+        if (!c.retry || attempt === maxAttempts || outOfTime) break;
 
         const delay = backoffMs(attempt, c.retryAfterMs);
         console.warn(`[gemini] retrying ${model} in ${delay}ms`);
@@ -191,7 +360,7 @@ export async function generateWithFallback(
       log.push("time budget exhausted");
       break;
     }
-    console.warn(`[gemini] falling back from ${model}`);
+    if (!isLast) console.warn(`[gemini] falling back from ${model} to ${chain[index + 1]}`);
   }
 
   // Everything failed: report the most actionable cause seen.
@@ -220,7 +389,7 @@ export function userFacingError(kind: GeminiErrorKind): { message: string; statu
     case "quota_exceeded":
       return { status: 429, message: "המכסה החינמית של Gemini נוצלה (כנראה המכסה היומית). נסו שוב מחר או הגדירו חיוב בחשבון Google AI Studio." };
     case "model_not_found":
-      return { status: 502, message: "אף אחד ממודלי Gemini שהוגדרו לא נמצא או אינו זמין לחשבון שלכם. בדקו את GEMINI_MODEL בקובץ ‎.env.local." };
+      return { status: 502, message: "לא נמצא מודל Gemini זמין לחשבון שלכם. בדקו את GEMINI_MODEL בקובץ ‎.env.local (רשימת המודלים הזמינים: ‎/api/models)." };
     case "bad_request":
       return { status: 400, message: "Gemini דחה את הבקשה — ייתכן שהתמונה פגומה, גדולה מדי או בפורמט לא נתמך. נסו תמונה אחרת." };
     case "blocked":

@@ -16,7 +16,8 @@ Open http://localhost:3000 (on a phone on the same network, use your computer's 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | yes | Server-side key for `/api/parse-recipe`. Get one at https://aistudio.google.com/apikey |
-| `GEMINI_MODEL` | no | Tried first; then `gemini-3.8-flash`, then fallbacks `gemini-4-hydrogen` and `gemini-3.8-flash-lite` |
+| `GEMINI_MODEL` | no | Tried first; then `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash` (only those `models.list()` confirms for your key) |
+| `ENABLE_MODELS_DIAGNOSTICS` | no | Set to `1` to expose `/api/models` in production (it is always on in `npm run dev`) |
 
 `.env.local` is git-ignored (`.env*` in `.gitignore`).
 
@@ -28,6 +29,10 @@ Open http://localhost:3000 (on a phone on the same network, use your computer's 
 - **Shopping list** (`/shopping`): select recipes in the library to merge their ingredients. Same ingredient + unit (Hebrew/English unit aliases are normalized) are summed, including fractions. Items are checkable and you can add, share or copy them.
 - **Persistence**: recipes, the shopping list and timers live in `localStorage`.
 
+## Troubleshooting Gemini
+
+Open http://localhost:3000/api/models (add `?refresh=1` to re-list) to see which models your key can use and the exact order `/api/parse-recipe` will try them in. Server logs prefixed `[gemini]` show every attempt, retry and fallback.
+
 ## Structure
 
 ```
@@ -37,7 +42,8 @@ src/app/recipes/[id]/CookingView.tsx Cooking mode
 src/app/recipes/[id]/edit/          Edit a saved recipe
 src/app/shopping/page.tsx           Shopping list
 src/app/api/parse-recipe/route.ts   Gemini parsing (structured JSON output)
-src/lib/gemini.ts                   Retries (503/429, backoff), model fallback, Hebrew error messages
+src/lib/gemini.ts                   Model discovery (models.list), retries, fallback, Hebrew errors
+src/app/api/models/route.ts         Diagnostics: available models + the fallback chain in use
 src/components/TimerDrawer.tsx      Floating multi-timer drawer
 src/lib/types.ts                    Shared TypeScript interfaces
 src/lib/shopping.ts                 Ingredient aggregation
