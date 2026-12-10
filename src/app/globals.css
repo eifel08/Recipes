@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-heebo), system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* Numbers and units inside Hebrew text: keep them isolated so "1/2 כוס" doesn't flip. */
+.num {
+  unicode-bidi: isolate;
+  direction: ltr;
+  display: inline-block;
+}
