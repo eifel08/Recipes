@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { shoppingStore, useRecipes } from "@/lib/recipes";
-import { buildShoppingList } from "@/lib/shopping";
+import { useRecipes } from "@/lib/recipes";
 import { useHydrated } from "@/lib/store";
 
 export default function LibraryPage() {
@@ -31,9 +30,8 @@ export default function LibraryPage() {
   }
 
   function makeList() {
-    const chosen = recipes.filter((r) => selected.has(r.id));
-    shoppingStore.set((prev) => buildShoppingList(chosen, prev));
-    router.push("/shopping");
+    // Opens the "add recipes" flow on the shopping page, where the user marks what they already have.
+    router.push(`/shopping/?add=${[...selected].map(encodeURIComponent).join(",")}`);
   }
 
   if (!hydrated) return <p className="py-10 text-center text-stone-400">טוען…</p>;
@@ -78,7 +76,7 @@ export default function LibraryPage() {
                       className="h-6 w-6 accent-amber-600"
                     />
                   </label>
-                  <Link href={`/recipes/${r.id}`} className="min-w-0 flex-1 py-4 ps-1 pe-4">
+                  <Link href={`/recipe/?id=${encodeURIComponent(r.id)}`} className="min-w-0 flex-1 py-4 ps-1 pe-4">
                     <div className="truncate text-xl font-bold">{r.title}</div>
                     <div className="mt-1 text-sm text-stone-500">
                       {r.ingredients.length} מצרכים · {r.steps.length} שלבים
@@ -97,7 +95,7 @@ export default function LibraryPage() {
         <div className="fixed inset-x-0 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] z-20 px-4">
           <div className="mx-auto flex max-w-2xl gap-2">
             <button onClick={makeList} className="flex-1 rounded-xl bg-emerald-600 py-4 text-lg font-bold text-white shadow-xl">
-              🛒 רשימת קניות מ-{selected.size} מתכונים
+              🛒 הוספה לרשימת הקניות ({selected.size})
             </button>
             <button onClick={() => setSelected(new Set())} className="rounded-xl bg-white px-4 py-4 font-semibold shadow-xl">
               נקה

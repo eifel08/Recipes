@@ -2,66 +2,27 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { deleteRecipe, useRecipe } from "@/lib/recipes";
-import { useHydrated } from "@/lib/store";
+import { useState } from "react";
+import { displayAmount } from "@/lib/amounts";
+import { normalizeIngredient } from "@/lib/shopping";
+import { deleteRecipe } from "@/lib/recipes";
 import { startTimer, useTimers } from "@/lib/timers";
+import type { Recipe } from "@/lib/types";
+import { useWakeLock } from "@/lib/useWakeLock";
 
 const SIZES = ["text-lg", "text-xl", "text-2xl", "text-3xl"];
 
-/** Keeps the screen on while cooking, where the Screen Wake Lock API is supported. */
-function useWakeLock(enabled: boolean) {
-  const [active, setActive] = useState(false);
-  useEffect(() => {
-    if (!enabled || !("wakeLock" in navigator)) return;
-    let sentinel: WakeLockSentinel | null = null;
-    let cancelled = false;
-    const acquire = async () => {
-      try {
-        sentinel = await navigator.wakeLock.request("screen");
-        if (cancelled) return void sentinel.release();
-        setActive(true);
-        sentinel.addEventListener("release", () => setActive(false));
-      } catch {
-        setActive(false);
-      }
-    };
-    // The lock is dropped whenever the tab is hidden; re-acquire on return.
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void acquire();
-    };
-    void acquire();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      document.removeEventListener("visibilitychange", onVisible);
-      void sentinel?.release();
-    };
-  }, [enabled]);
-  return active;
-}
+export const stepTimerLabel = (recipe: Recipe, stepNumber: number) => `${recipe.title} · שלב ${stepNumber}`;
 
-export default function CookingView({ id }: { id: string }) {
+/** Recipe overview: all ingredients and steps, with per-step timers and the "הכן" entry point. */
+export default function CookingView({ recipe }: { recipe: Recipe }) {
   const router = useRouter();
-  const hydrated = useHydrated();
-  const recipe = useRecipe(id);
   const timers = useTimers();
   const [size, setSize] = useState(1);
   const [haveIngredients, setHaveIngredients] = useState<Set<number>>(new Set());
   const [doneSteps, setDoneSteps] = useState<Set<number>>(new Set());
-  const wakeLock = useWakeLock(Boolean(recipe));
-
-  if (!hydrated) return null;
-  if (!recipe) {
-    return (
-      <div className="py-10 text-center">
-        <p className="mb-4 text-stone-500">המתכון לא נמצא.</p>
-        <Link href="/" className="font-semibold text-amber-700">
-          חזרה לספר המתכונים
-        </Link>
-      </div>
-    );
-  }
+  const wakeLock = useWakeLock(true);
+  const id = recipe.id;
 
   const toggle = (set: Set<number>, setter: (s: Set<number>) => void, i: number) => {
     const next = new Set(set);
@@ -75,7 +36,7 @@ export default function CookingView({ id }: { id: string }) {
   return (
     <article>
       <div className="mb-3 flex items-center justify-between gap-2">
-        <Link href="/" className="rounded-lg px-2 py-2 text-stone-600" aria-label="חזרה">
+        <Link href="/" className="rounded-lg px-2 py-2 text-stone-600">
           → חזרה
         </Link>
         <div className="flex items-center gap-1">
@@ -93,7 +54,7 @@ export default function CookingView({ id }: { id: string }) {
           >
             א+
           </button>
-          <Link href={`/recipes/${id}/edit`} className="flex h-11 items-center rounded-lg bg-white px-3 font-semibold shadow-sm">
+          <Link href={`/edit/?id=${encodeURIComponent(id)}`} className="flex h-11 items-center rounded-lg bg-white px-3 font-semibold shadow-sm">
             עריכה
           </Link>
           <button
@@ -111,12 +72,22 @@ export default function CookingView({ id }: { id: string }) {
       </div>
 
       <h1 className="mb-1 text-3xl leading-tight font-extrabold">{recipe.title}</h1>
-      <p className="mb-5 text-sm text-stone-500">{wakeLock ? "🔆 המסך יישאר דלוק בזמן הבישול" : " "}</p>
+      <p className="mb-4 min-h-5 text-sm text-stone-500">{wakeLock && "🔆 המסך יישאר דלוק בזמן הבישול"}</p>
+
+      <Link
+        href={`/recipe/?id=${encodeURIComponent(id)}&mode=prepare`}
+        className="mb-8 flex flex-col items-center justify-center rounded-2xl bg-amber-600 py-4 text-white shadow-lg active:scale-[0.99]"
+      >
+        <span className="text-3xl font-extrabold">
+          <span aria-hidden>👩‍🍳</span> הכן
+        </span>
+        <span className="text-base font-semibold text-amber-100">איסוף מצרכים ← בישול שלב אחר שלב</span>
+      </Link>
 
       <section className="mb-8">
         <h2 className="mb-3 text-2xl font-bold">מצרכים</h2>
         <ul className="divide-y divide-stone-200 rounded-2xl bg-white shadow-sm">
-          {recipe.ingredients.map((ing, i) => {
+          {recipe.ingredients.map(normalizeIngredient).map((ing, i) => {
             const have = haveIngredients.has(i);
             return (
               <li key={i}>
@@ -134,11 +105,9 @@ export default function CookingView({ id }: { id: string }) {
                     {have && "✓"}
                   </span>
                   <span>
-                    {(ing.amount || ing.unit) && (
-                      <strong className="font-bold">
-                        {ing.amount && <span className="num">{ing.amount}</span>} {ing.unit}{" "}
-                      </strong>
-                    )}
+                    <strong className="font-bold">
+                      <span className="num">{displayAmount(ing.amount)}</span> {ing.unit}{" "}
+                    </strong>
                     {ing.name}
                   </span>
                 </button>
@@ -154,7 +123,7 @@ export default function CookingView({ id }: { id: string }) {
           {recipe.steps.map((step, i) => {
             const done = doneSteps.has(i);
             const isCurrent = i === currentStep;
-            const label = `${recipe.title} · שלב ${step.stepNumber}`;
+            const label = stepTimerLabel(recipe, step.stepNumber);
             const running = timers.some((t) => t.label === label && !t.finished);
             return (
               <li
@@ -178,7 +147,7 @@ export default function CookingView({ id }: { id: string }) {
                 {step.durationInMinutes != null && step.durationInMinutes > 0 && (
                   <button
                     onClick={() => startTimer(label, step.durationInMinutes! * 60_000)}
-                    className={`mt-3 ms-13 rounded-xl px-4 py-3 text-lg font-bold ${
+                    className={`ms-13 mt-3 rounded-xl px-4 py-3 text-lg font-bold ${
                       running
                         ? "bg-emerald-100 text-emerald-800"
                         : isCurrent

@@ -1,14 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
+import AddRecipesToList from "@/components/AddRecipesToList";
+import { displayAmount, normalizeAmount } from "@/lib/amounts";
 import { recipesStore, shoppingStore } from "@/lib/recipes";
-import { buildShoppingList, itemKey, normalizeUnit } from "@/lib/shopping";
+import { mergeItems, normalizeUnit } from "@/lib/shopping";
 import { useHydrated } from "@/lib/store";
 import type { ShoppingItem } from "@/lib/types";
 
-export default function ShoppingPage() {
+export default function ShoppingPageWrapper() {
+  return (
+    <Suspense fallback={<p className="py-10 text-center text-stone-400">טוען…</p>}>
+      <ShoppingPage />
+    </Suspense>
+  );
+}
+
+function ShoppingPage() {
   const hydrated = useHydrated();
+  const router = useRouter();
+  // /shopping/?add=id1,id2 (from the library) opens the add flow with those recipes selected.
+  const addParam = useSearchParams().get("add");
+  const [flow, setFlow] = useState<{ open: boolean; preselected: string[] }>(() => ({
+    open: Boolean(addParam),
+    preselected: addParam ? addParam.split(",").filter(Boolean) : [],
+  }));
+  const [toast, setToast] = useState<string | null>(null);
   const list = shoppingStore.useValue();
   const recipes = recipesStore.useValue();
   const [newItem, setNewItem] = useState("");
@@ -27,16 +46,18 @@ export default function ShoppingPage() {
     e.preventDefault();
     const raw = newItem.trim();
     if (!raw) return;
-    // Accept "2 ק"ג תפוחי אדמה" or just "חלב".
-    const m = raw.match(/^([\d.,/½¼¾⅓⅔ ]+)\s+(\S+)\s+(.+)$/);
-    const [amount, unit, name] = m ? [m[1].trim(), normalizeUnit(m[2]), m[3]] : ["", "", raw];
-    const key = `manual:${itemKey(name, unit)}:${list.items.length}`;
-    update([...list.items, { key, name, amount, unit, checked: false, sources: [], manual: true }]);
+    // Accept "2 ק"ג תפוחי אדמה", "חצי כוס סוכר" or just "חלב" (amount defaults to 1).
+    const m =
+      raw.match(/^([\d.,/½¼¾⅓⅔ ]+)\s+(\S+)\s+(.+)$/) ??
+      raw.match(/^(חצי|רבע|שליש|אחד|אחת|שניים|שתיים|שני|שתי|שלושה|שלוש|ארבעה|ארבע|חמישה|חמש)\s+(\S+)\s+(.+)$/);
+    const [amount, unit, name] = m ? [normalizeAmount(m[1]), normalizeUnit(m[2]), m[3]] : ["1", "", raw];
+    // Merges with an existing item of the same name + unit instead of duplicating it.
+    update(mergeItems(list.items, [{ key: "", name, amount, unit, checked: false, sources: [], manual: true }]));
     setNewItem("");
   }
 
   function asText() {
-    return open.map((i) => `• ${[i.amount, i.unit, i.name].filter(Boolean).join(" ")}`).join("\n");
+    return open.map((i) => `• ${[displayAmount(i.amount), i.unit, i.name].filter(Boolean).join(" ")}`).join("\n");
   }
 
   async function share() {
@@ -63,7 +84,7 @@ export default function ShoppingPage() {
           {listRecipes.map((r, idx) => (
             <span key={r.id}>
               {idx > 0 && ", "}
-              <Link href={`/recipes/${r.id}`} className="font-semibold text-amber-700">
+              <Link href={`/recipe/?id=${encodeURIComponent(r.id)}`} className="font-semibold text-amber-700">
                 {r.title}
               </Link>
             </span>
@@ -71,11 +92,24 @@ export default function ShoppingPage() {
         </p>
       )}
 
+      <button
+        onClick={() => setFlow({ open: true, preselected: [] })}
+        className="mb-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-4 text-lg font-bold text-white shadow"
+      >
+        <span aria-hidden>📖</span> הוסף מתכון לרשימה
+      </button>
+
+      {toast && (
+        <p role="status" className="mb-3 rounded-xl bg-emerald-50 p-3 font-medium text-emerald-800">
+          {toast}
+        </p>
+      )}
+
       <form onSubmit={addManual} className="mb-4 flex gap-2">
         <input
           value={newItem}
           onChange={(e) => setNewItem(e.target.value)}
-          placeholder='הוספת פריט — למשל "2 ליטר חלב"'
+          placeholder='או פריט בודד — למשל "2 ליטר חלב"'
           className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-4 py-3 text-lg focus:border-amber-500 focus:outline-none"
         />
         <button className="rounded-xl bg-amber-600 px-5 text-2xl font-bold text-white" aria-label="הוספה">
@@ -87,7 +121,7 @@ export default function ShoppingPage() {
         <div className="rounded-2xl border-2 border-dashed border-stone-300 bg-white p-8 text-center text-stone-600">
           <p className="mb-4 text-lg">הרשימה ריקה.</p>
           <Link href="/" className="font-semibold text-amber-700">
-            בחרו מתכונים מהספר כדי ליצור רשימה ←
+            או בחרו מתכונים מהספר ←
           </Link>
         </div>
       ) : (
@@ -104,15 +138,6 @@ export default function ShoppingPage() {
             <button onClick={share} className="rounded-xl bg-stone-900 px-4 py-3 font-semibold text-white">
               {copied ? "הועתק ✓" : "שיתוף / העתקה"}
             </button>
-            {listRecipes.length > 0 && (
-              <button
-                onClick={() => shoppingStore.set((prev) => buildShoppingList(listRecipes, prev))}
-                className="rounded-xl bg-white px-4 py-3 font-semibold shadow-sm"
-                title="בנייה מחדש לפי הגרסה העדכנית של המתכונים"
-              >
-                רענון מהמתכונים
-              </button>
-            )}
             {done.length > 0 && (
               <button onClick={() => update(open)} className="rounded-xl bg-white px-4 py-3 font-semibold shadow-sm">
                 הסרת מסומנים
@@ -128,6 +153,21 @@ export default function ShoppingPage() {
             </button>
           </div>
         </>
+      )}
+
+      {flow.open && (
+        <AddRecipesToList
+          recipes={recipes}
+          initialSelected={flow.preselected}
+          onClose={(added) => {
+            setFlow({ open: false, preselected: [] });
+            if (addParam) router.replace("/shopping/");
+            if (added != null) {
+              setToast(added ? `נוספו ${added} פריטים לרשימה ✓` : null);
+              setTimeout(() => setToast(null), 3000);
+            }
+          }}
+        />
       )}
     </div>
   );
@@ -154,11 +194,9 @@ function ItemList({ items, onToggle }: { items: ShoppingItem[]; onToggle: (key: 
             </span>
             <span className={`flex-1 ${item.checked ? "text-stone-400 line-through" : ""}`}>
               <span className="text-xl">
-                {(item.amount || item.unit) && (
-                  <strong>
-                    {item.amount && <span className="num">{item.amount}</span>} {item.unit}{" "}
-                  </strong>
-                )}
+                <strong>
+                  <span className="num">{displayAmount(item.amount)}</span> {item.unit}{" "}
+                </strong>
                 {item.name}
               </span>
               {item.sources.length > 1 && (

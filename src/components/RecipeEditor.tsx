@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { normalizeIngredient } from "@/lib/shopping";
 import type { Ingredient, ParsedRecipe, Step } from "@/lib/types";
 
 /** Editable form for a recipe — used to review AI output before saving, and to edit saved recipes. */
@@ -33,7 +34,7 @@ export default function RecipeEditor({
     onSubmit({
       title: title.trim() || "מתכון ללא שם",
       ingredients: ingredients
-        .map((i) => ({ name: i.name.trim(), amount: i.amount.trim(), unit: i.unit.trim() }))
+        .map((i) => normalizeIngredient({ name: i.name.trim(), amount: i.amount, unit: i.unit.trim() }))
         .filter((i) => i.name),
       steps: steps
         .filter((s) => s.instruction.trim())
@@ -58,7 +59,7 @@ export default function RecipeEditor({
               <input
                 value={ing.amount}
                 onChange={(e) => setIng(i, { amount: e.target.value })}
-                placeholder="כמות"
+                placeholder="1"
                 className={`${input} w-16 text-center`}
                 dir="ltr"
               />

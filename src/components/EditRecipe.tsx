@@ -1,12 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import RecipeEditor from "@/components/RecipeEditor";
 import { updateRecipe, useRecipe } from "@/lib/recipes";
 import { useHydrated } from "@/lib/store";
 
-export default function EditRecipe({ id }: { id: string }) {
+export default function EditRecipe() {
   const router = useRouter();
+  const id = useSearchParams().get("id") ?? "";
   const hydrated = useHydrated();
   const recipe = useRecipe(id);
 
@@ -22,7 +23,7 @@ export default function EditRecipe({ id }: { id: string }) {
         onCancel={() => router.back()}
         onSubmit={(r) => {
           updateRecipe(id, r);
-          router.push(`/recipes/${id}`);
+          router.push(`/recipe/?id=${encodeURIComponent(id)}`);
         }}
       />
     </div>

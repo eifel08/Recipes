@@ -15,7 +15,7 @@ export default function BottomNav() {
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
       <ul className="mx-auto flex h-16 max-w-2xl">
         {ITEMS.map((item) => {
-          const active = item.href === "/" ? pathname === "/" || pathname.startsWith("/recipes") : pathname.startsWith(item.href);
+          const active = item.href === "/" ? pathname === "/" || pathname.startsWith("/recipe") || pathname.startsWith("/edit") : pathname.startsWith(item.href);
           return (
             <li key={item.href} className="flex-1">
               <Link

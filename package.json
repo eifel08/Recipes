@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "postbuild": "node scripts/generate-sw-precache.mjs",
+    "serve": "npx --yes serve@14 out -l 3000"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

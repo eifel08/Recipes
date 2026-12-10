@@ -1,6 +1,9 @@
+"use client";
+
 import type { Part } from "@google/genai";
-import { GeminiError, generateWithFallback, userFacingError } from "@/lib/gemini";
-import type { ParseRecipeRequest, ParseRecipeResponse, ParsedRecipe } from "@/lib/types";
+import { normalizeIngredient } from "./shopping";
+import { GeminiError, generateWithFallback, userFacingError, type GeminiSettings } from "./gemini";
+import type { ParsedRecipe } from "./types";
 
 const MAX_IMAGES = 4;
 const MAX_TEXT_CHARS = 30_000;
@@ -19,7 +22,7 @@ const RECIPE_SCHEMA = {
           name: { type: "string", description: "Ingredient name only, without the quantity." },
           amount: {
             type: "string",
-            description: 'Quantity as written, e.g. "2", "1/2", "1 1/2", "2-3". Empty string if none.',
+            description: 'Quantity in digits/fractions, e.g. "2", "1/2", "1 1/2", "2-3". "1" if none is given.',
           },
           unit: {
             type: "string",
@@ -53,14 +56,11 @@ const SYSTEM_INSTRUCTION = `You extract cooking recipes from photos (handwritten
 Rules:
 - Keep all text in the recipe's ORIGINAL language (usually Hebrew). Do not translate.
 - Fix obvious OCR mistakes, but never invent ingredients or steps that are not there.
-- Split each ingredient into name, amount and unit. Use "" for a missing amount or unit.
+- Split each ingredient into name, amount and unit. Use "" for a missing unit.
+- amount: write numbers as digits and fractions, converting Hebrew number words ("חצי" → "1/2", "שתי" → "2", "כוס וחצי" → amount "1 1/2", unit "כוס"). If no amount is given, use "1". Keep non-numeric amounts like "קורט" or "לפי הטעם" as written.
 - Split the method into short, ordered steps numbered from 1.
 - durationInMinutes: if a step mentions a specific waiting, cooking, baking, resting, rising or chilling time, convert it to whole minutes ("שעה" = 60, "חצי שעה" = 30, "שעה וחצי" = 90, "רבע שעה" = 15, "overnight" = 480). For a range ("20-25 דקות") use the upper bound. Otherwise null.
 - If the input contains no recipe, return an empty title and empty arrays.`;
-
-function json(body: ParseRecipeResponse, status = 200) {
-  return Response.json(body, { status });
-}
 
 function normalize(raw: unknown): ParsedRecipe {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -69,11 +69,13 @@ function normalize(raw: unknown): ParsedRecipe {
   return {
     title: String(r.title ?? "").trim(),
     ingredients: ingredients
-      .map((i: Record<string, unknown>) => ({
-        name: String(i?.name ?? "").trim(),
-        amount: i?.amount == null ? "" : String(i.amount).trim(),
-        unit: String(i?.unit ?? "").trim(),
-      }))
+      .map((i: Record<string, unknown>) =>
+        normalizeIngredient({
+          name: String(i?.name ?? "").trim(),
+          amount: i?.amount == null ? "" : String(i.amount),
+          unit: String(i?.unit ?? "").trim(),
+        }),
+      )
       .filter((i) => i.name),
     steps: steps
       .map((s: Record<string, unknown>) => {
@@ -88,31 +90,22 @@ function normalize(raw: unknown): ParsedRecipe {
   };
 }
 
-export async function POST(request: Request) {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
-    console.error("[parse-recipe] GEMINI_API_KEY is not set");
-    const { message, status } = userFacingError("missing_key");
-    return json({ ok: false, error: message }, status);
-  }
+export type ParseInput = { text?: string; images?: { data: string; mimeType: string }[] };
 
-  let body: ParseRecipeRequest;
-  try {
-    body = (await request.json()) as ParseRecipeRequest;
-  } catch {
-    return json({ ok: false, error: "בקשה לא תקינה." }, 400);
-  }
+/** Parses a recipe from text and/or images, in the browser. Throws Error with a Hebrew message. */
+export async function parseRecipe(settings: GeminiSettings, input: ParseInput): Promise<ParsedRecipe> {
+  const text = input.text?.trim() ?? "";
+  const images = input.images ?? [];
 
-  const text = typeof body.text === "string" ? body.text.trim() : "";
-  const images = Array.isArray(body.images) ? body.images : [];
-
-  if (!text && images.length === 0) return json({ ok: false, error: "יש לצרף תמונה או טקסט." }, 400);
-  if (text.length > MAX_TEXT_CHARS) return json({ ok: false, error: "הטקסט ארוך מדי." }, 413);
-  if (images.length > MAX_IMAGES) return json({ ok: false, error: `ניתן לצרף עד ${MAX_IMAGES} תמונות.` }, 400);
+  if (!text && images.length === 0) throw new Error("יש לצרף תמונה או טקסט.");
+  if (text.length > MAX_TEXT_CHARS) throw new Error("הטקסט ארוך מדי.");
+  if (images.length > MAX_IMAGES) throw new Error(`ניתן לצרף עד ${MAX_IMAGES} תמונות.`);
   for (const img of images) {
-    if (!img || typeof img.data !== "string" || !ALLOWED_MIME.has(img.mimeType)) {
-      return json({ ok: false, error: "פורמט תמונה לא נתמך." }, 400);
-    }
-    if (img.data.length > MAX_IMAGE_BASE64_CHARS) return json({ ok: false, error: "התמונה גדולה מדי." }, 413);
+    if (!ALLOWED_MIME.has(img.mimeType)) throw new Error("פורמט תמונה לא נתמך.");
+    if (img.data.length > MAX_IMAGE_BASE64_CHARS) throw new Error("התמונה גדולה מדי.");
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    throw new Error("אין חיבור לאינטרנט. זיהוי מתכונים דורש חיבור — אפשר להמשיך לגלוש במתכונים השמורים.");
   }
 
   const parts: Part[] = images.map((img) => ({ inlineData: { data: img.data, mimeType: img.mimeType } }));
@@ -124,7 +117,7 @@ export async function POST(request: Request) {
 
   let raw: string;
   try {
-    ({ text: raw } = await generateWithFallback({
+    ({ text: raw } = await generateWithFallback(settings, {
       contents: [{ role: "user", parts }],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
@@ -140,13 +133,10 @@ export async function POST(request: Request) {
           err.model ? ` lastModel=${err.model}` : ""
         }\n  cause: ${err.message}${err.attempts.length ? `\n  attempts: ${err.attempts.join(" | ")}` : ""}`,
       );
-      const { message, status } = userFacingError(err.kind);
-      const headers = status === 503 || status === 429 ? { "Retry-After": "60" } : undefined;
-      return Response.json({ ok: false, error: message } satisfies ParseRecipeResponse, { status, headers });
+      throw new Error(userFacingError(err.kind));
     }
     console.error("[parse-recipe] unexpected error calling Gemini", err);
-    const { message, status } = userFacingError("unknown");
-    return json({ ok: false, error: message }, status);
+    throw new Error(userFacingError("unknown"));
   }
 
   let recipe: ParsedRecipe;
@@ -154,10 +144,10 @@ export async function POST(request: Request) {
     recipe = normalize(JSON.parse(raw));
   } catch (err) {
     console.error("[parse-recipe] model returned invalid JSON", err, raw.slice(0, 500));
-    return json({ ok: false, error: "תשובת המודל לא הייתה JSON תקין. נסו שוב." }, 502);
+    throw new Error("תשובת המודל לא הייתה JSON תקין. נסו שוב.");
   }
   if (!recipe.title && recipe.ingredients.length === 0 && recipe.steps.length === 0) {
-    return json({ ok: false, error: "לא זוהה מתכון בקלט. ודאו שהתמונה ברורה ומכילה מתכון." }, 422);
+    throw new Error("לא זוהה מתכון בקלט. ודאו שהתמונה ברורה ומכילה מתכון.");
   }
-  return json({ ok: true, recipe });
+  return recipe;
 }

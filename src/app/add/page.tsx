@@ -5,12 +5,18 @@ import { useRouter } from "next/navigation";
 import RecipeEditor from "@/components/RecipeEditor";
 import { addRecipe } from "@/lib/recipes";
 import { fileToCompressedBase64 } from "@/lib/image";
-import type { ParseRecipeResponse, ParsedRecipe, Recipe } from "@/lib/types";
+import { parseRecipe } from "@/lib/parseRecipe";
+import { useSettings } from "@/lib/settings";
+import { useHydrated } from "@/lib/store";
+import type { ParsedRecipe, Recipe } from "@/lib/types";
+import { openModal } from "@/lib/ui";
 
 type Mode = "image" | "text";
 
 export default function AddRecipePage() {
   const router = useRouter();
+  const settings = useSettings();
+  const hydrated = useHydrated();
   const [mode, setMode] = useState<Mode>("image");
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
@@ -47,21 +53,18 @@ export default function AddRecipePage() {
 
   async function parse() {
     setError(null);
+    if (!settings.apiKey) {
+      openModal("settings");
+      return;
+    }
     setLoading(true);
     try {
-      const body =
+      const input =
         mode === "image"
           ? { images: await Promise.all(files.map((f) => fileToCompressedBase64(f))) }
           : { text };
-      const res = await fetch("/api/parse-recipe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = (await res.json().catch(() => null)) as ParseRecipeResponse | null;
-      if (!data) throw new Error("תשובה לא תקינה מהשרת.");
-      if (!data.ok) throw new Error(data.error);
-      setDraft({ recipe: data.recipe, source: mode });
+      const recipe = await parseRecipe(settings, input);
+      setDraft({ recipe, source: mode });
     } catch (e) {
       setError(e instanceof Error ? e.message : "שגיאה לא צפויה.");
     } finally {
@@ -80,7 +83,7 @@ export default function AddRecipePage() {
           onCancel={() => setDraft(null)}
           onSubmit={(r) => {
             const saved = addRecipe(r, draft.source);
-            router.push(`/recipes/${saved.id}`);
+            router.push(`/recipe/?id=${encodeURIComponent(saved.id)}`);
           }}
         />
       </div>
@@ -92,6 +95,16 @@ export default function AddRecipePage() {
   return (
     <div>
       <h1 className="mb-4 text-2xl font-bold">הוספת מתכון</h1>
+
+      {hydrated && !settings.apiKey && (
+        <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+          <p className="mb-2 font-semibold text-amber-950">כדי לזהות מתכונים אוטומטית צריך מפתח Gemini API (חינמי).</p>
+          <button onClick={() => openModal("settings")} className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white">
+            ⚙️ הוספת מפתח
+          </button>
+          <span className="ms-3 text-sm text-amber-900">או הקלידו מתכון ידנית למטה.</span>
+        </div>
+      )}
 
       <div className="mb-4 grid grid-cols-2 rounded-xl bg-stone-200 p-1" role="tablist">
         {(["image", "text"] as const).map((m) => (
@@ -202,7 +215,7 @@ export default function AddRecipePage() {
         disabled={!canParse || loading}
         className="mt-6 w-full rounded-xl bg-amber-600 py-4 text-xl font-bold text-white shadow-lg disabled:opacity-40"
       >
-        {loading ? "מעבד את המתכון…" : "✨ זיהוי מתכון"}
+        {loading ? "מעבד את המתכון… (עשוי לקחת עד דקה)" : "✨ זיהוי מתכון"}
       </button>
 
       <button

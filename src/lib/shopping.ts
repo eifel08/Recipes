@@ -1,4 +1,7 @@
-import type { Recipe, ShoppingItem, ShoppingList } from "./types";
+import { formatAmount, normalizeAmount, parseAmount } from "./amounts";
+import type { Recipe, ShoppingItem } from "./types";
+
+export { formatAmount, parseAmount };
 
 /** Maps unit spellings (Hebrew & English, singular/plural/abbreviated) to one canonical label. */
 const UNIT_ALIASES: Record<string, string> = {};
@@ -29,50 +32,54 @@ export function normalizeUnit(unit: string): string {
   return UNIT_ALIASES[u.toLowerCase()] ?? u.replace(/\.$/, "");
 }
 
+/** True for unit words we recognise ("כוס", "כפות", "גרם", "cups"…). */
+export function isKnownUnit(word: string): boolean {
+  const w = word.trim();
+  if (!w) return false;
+  return UNIT_GROUPS.some(([canon, aliases]) => canon === w || aliases.includes(w) || aliases.includes(w.toLowerCase()));
+}
+
+/**
+ * Normalizes one ingredient: Hebrew number words → digits, empty amount → "1",
+ * and a unit that ended up inside the amount is moved out:
+ *   { amount: "כוס וחצי", unit: "" }  → { amount: "1 1/2", unit: "כוס" }
+ *   { amount: "שתי כוסות", unit: "" } → { amount: "2", unit: "כוס" }
+ *   { amount: "כף", unit: "" }        → { amount: "1", unit: "כף" }
+ */
+export function normalizeIngredient<T extends { amount: string; unit: string }>(ing: T): T {
+  let amount = (ing.amount ?? "").trim();
+  let unit = (ing.unit ?? "").trim();
+  if (!unit && amount) {
+    const words = amount.split(/\s+/);
+    if (words.length === 1 && isKnownUnit(words[0]) && parseAmount(words[0]) == null) {
+      // "כף" → 1 כף
+      unit = words[0];
+      amount = "1";
+    } else if (words.length >= 2 && isKnownUnit(words[0]) && /^ו/.test(words[1])) {
+      // "כוס וחצי" / "כוס ורבע" → "1 וחצי" + כוס
+      unit = words[0];
+      amount = `1 ${words.slice(1).join(" ")}`;
+    } else if (words.length >= 2 && isKnownUnit(words[words.length - 1])) {
+      // "שתי כוסות" / "2 כפות" / "חצי כוס"
+      const head = words.slice(0, -1).join(" ");
+      if (parseAmount(head) != null) {
+        unit = words[words.length - 1];
+        amount = head;
+      }
+    }
+  }
+  return { ...ing, amount: normalizeAmount(amount), unit };
+}
+
 /** Normalizes an ingredient name for matching: case, punctuation, whitespace, Hebrew niqqud. */
 export function normalizeName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[֑-ׇ]/g, "") // niqqud & cantillation
+    .replace(/[\u0591-\u05C7]/g, "") // niqqud & cantillation
     .replace(/\([^)]*\)/g, "") // drop parenthetical notes: "בצל (קצוץ)"
     .replace(/[.,;:!?"'״׳*]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-const UNICODE_FRACTIONS: Record<string, number> = {
-  "½": 0.5, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 0.25, "¾": 0.75, "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875,
-};
-
-/** Parses "2", "1.5", "1/2", "1 1/2", "1½", "½". Returns null for ranges or words. */
-export function parseAmount(raw: string): number | null {
-  let s = raw.trim().replace(",", ".");
-  if (!s) return null;
-  let extra = 0;
-  const last = s.slice(-1);
-  if (last in UNICODE_FRACTIONS) {
-    extra = UNICODE_FRACTIONS[last];
-    s = s.slice(0, -1).trim();
-    if (!s) return extra;
-  }
-  let m = s.match(/^(\d+)\s+(\d+)\/(\d+)$/);
-  if (m) return +m[1] + +m[2] / +m[3] + extra;
-  m = s.match(/^(\d+)\/(\d+)$/);
-  if (m) return +m[1] / +m[2] + extra;
-  m = s.match(/^\d+(\.\d+)?$/);
-  if (m) return parseFloat(s) + extra;
-  return null;
-}
-
-/** Formats a number nicely: 1.5 → "1½", 0.333 → "⅓", 2 → "2". */
-export function formatAmount(n: number): string {
-  const whole = Math.floor(n + 1e-9);
-  const frac = n - whole;
-  for (const [sym, val] of Object.entries(UNICODE_FRACTIONS)) {
-    if (Math.abs(frac - val) < 0.02) return whole ? `${whole}${sym}` : sym;
-  }
-  if (frac < 0.02) return String(whole);
-  return String(Math.round(n * 100) / 100);
 }
 
 export function itemKey(name: string, unit: string): string {
@@ -86,57 +93,90 @@ interface Bucket {
   hasNumeric: boolean;
   texts: string[];
   sources: Set<string>;
+  checked: boolean;
+  manual: boolean;
+}
+
+function addAmount(b: Bucket, amount: string) {
+  // A merged amount may already look like "2½ + קורט": add each part separately.
+  for (const part of normalizeAmount(amount).split(" + ")) {
+    const n = parseAmount(part);
+    if (n != null) {
+      b.numeric += n;
+      b.hasNumeric = true;
+    } else if (part.trim() && !b.texts.includes(part.trim())) {
+      b.texts.push(part.trim());
+    }
+  }
+}
+
+function bucketAmount(b: Bucket): string {
+  return [...(b.hasNumeric ? [formatAmount(b.numeric)] : []), ...b.texts].join(" + ");
+}
+
+/** One row per distinct ingredient (normalized name + unit) across the given recipes. */
+export function aggregateIngredients(recipes: Recipe[]): ShoppingItem[] {
+  const items = recipes.flatMap((r) =>
+    r.ingredients
+      .filter((i) => i.name.trim())
+      .map((i) => normalizeIngredient(i))
+      .map<ShoppingItem>((i) => ({
+        key: itemKey(i.name, i.unit),
+        name: i.name.trim(),
+        amount: i.amount,
+        unit: normalizeUnit(i.unit),
+        checked: false,
+        sources: [r.title],
+      })),
+  );
+  return mergeItems([], items);
 }
 
 /**
- * Combines ingredients from several recipes. Ingredients with the same normalized
- * name and unit are merged: numeric amounts are summed, anything non-numeric
- * ("קורט", "2-3", "לפי הטעם") is kept and joined with " + ".
- * Checked state of items already in `previous` is preserved, and manual items are kept.
+ * Merges `incoming` into `existing`. Items with the same key have their amounts
+ * summed (numeric parts added, text parts like "קורט" kept once) and sources joined.
+ * An existing item that was already checked ("in the cart") is un-checked when more
+ * of it is added, so the extra quantity isn't missed.
  */
-export function buildShoppingList(recipes: Recipe[], previous?: ShoppingList): ShoppingList {
+export function mergeItems(existing: ShoppingItem[], incoming: ShoppingItem[]): ShoppingItem[] {
   const buckets = new Map<string, Bucket>();
-
-  for (const recipe of recipes) {
-    for (const ing of recipe.ingredients) {
-      if (!ing.name.trim()) continue;
-      const unit = normalizeUnit(ing.unit);
-      const key = itemKey(ing.name, ing.unit);
-      let b = buckets.get(key);
-      if (!b) {
-        b = { name: ing.name.trim(), unit, numeric: 0, hasNumeric: false, texts: [], sources: new Set() };
-        buckets.set(key, b);
-      }
-      b.sources.add(recipe.title);
-      const n = parseAmount(ing.amount);
-      if (n != null) {
-        b.numeric += n;
-        b.hasNumeric = true;
-      } else if (ing.amount.trim()) {
-        b.texts.push(ing.amount.trim());
-      }
+  const order: string[] = [];
+  const put = (item: ShoppingItem, isIncoming: boolean) => {
+    const key = itemKey(item.name, item.unit);
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        name: item.name,
+        unit: normalizeUnit(item.unit),
+        numeric: 0,
+        hasNumeric: false,
+        texts: [],
+        sources: new Set(),
+        checked: item.checked,
+        manual: Boolean(item.manual),
+      };
+      buckets.set(key, b);
+      order.push(key);
+    } else if (isIncoming) {
+      b.checked = false;
     }
-  }
+    addAmount(b, item.amount);
+    item.sources.forEach((s) => b.sources.add(s));
+    if (!item.manual) b.manual = false;
+  };
+  existing.forEach((i) => put(i, false));
+  incoming.forEach((i) => put(i, true));
 
-  const prevChecked = new Map(previous?.items.map((i) => [i.key, i.checked]) ?? []);
-  const items: ShoppingItem[] = [...buckets.entries()].map(([key, b]) => {
-    const parts = [...(b.hasNumeric ? [formatAmount(b.numeric)] : []), ...b.texts];
+  return order.map((key) => {
+    const b = buckets.get(key)!;
     return {
       key,
       name: b.name,
-      amount: parts.join(" + "),
+      amount: bucketAmount(b),
       unit: b.unit,
-      checked: prevChecked.get(key) ?? false,
+      checked: b.checked,
       sources: [...b.sources],
+      ...(b.manual ? { manual: true } : {}),
     };
   });
-
-  const manual = previous?.items.filter((i) => i.manual && !buckets.has(i.key)) ?? [];
-  items.sort((a, b) => a.name.localeCompare(b.name, "he"));
-
-  return {
-    recipeIds: recipes.map((r) => r.id),
-    items: [...items, ...manual],
-    updatedAt: Date.now(),
-  };
 }

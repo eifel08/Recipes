@@ -12,7 +12,7 @@ export interface Step {
   durationInMinutes: number | null;
 }
 
-/** The structured shape returned by /api/parse-recipe. */
+/** The structured shape produced by parseRecipe() (Gemini). */
 export interface ParsedRecipe {
   title: string;
   ingredients: Ingredient[];
@@ -54,12 +54,3 @@ export interface Timer {
   remainingMs: number;
   finished: boolean;
 }
-
-export interface ParseRecipeRequest {
-  text?: string;
-  images?: { data: string; mimeType: string }[];
-}
-
-export type ParseRecipeResponse =
-  | { ok: true; recipe: ParsedRecipe }
-  | { ok: false; error: string };

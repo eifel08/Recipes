@@ -1,11 +1,13 @@
 /**
- * Server-only Gemini helper: retries transient failures with exponential
- * backoff and falls back through a list of models. Never import from client code.
+ * Browser-side Gemini helper (the app is a static PWA with no server).
+ * Uses the user's own API key from Settings, discovers usable models with
+ * models.list(), retries transient failures with exponential backoff and falls
+ * back through a chain of models.
  */
 import { ApiError, GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
 /**
- * Preferred order after GEMINI_MODEL. The newest models come first; the 2.x
+ * Preferred order after the user's model override (Settings). The newest models come first; the 2.x
  * models are long-standing production models with free-tier quota, so they
  * keep parsing working when the newer ones are overloaded (503) or missing (404).
  */
@@ -32,10 +34,16 @@ const NOT_FOUND_TTL_MS = 30 * 60_000; // skip a model that 404'd for 30 minutes
 /** Extra models discovered via models.list() that may be appended to the chain. */
 const MAX_DISCOVERED = 3;
 
-/** Static order: GEMINI_MODEL (if set) → PREFERRED_MODELS, without duplicates. */
-export function modelCandidates(): string[] {
-  const env = process.env.GEMINI_MODEL?.trim().replace(/^models\//, "");
-  return [...new Set([env, ...PREFERRED_MODELS].filter((m): m is string => Boolean(m)))];
+/** Static order: model override from Settings (if set) → PREFERRED_MODELS, without duplicates. */
+export function modelCandidates(override?: string): string[] {
+  const first = override?.trim().replace(/^models\//, "");
+  return [...new Set([first, ...PREFERRED_MODELS].filter((m): m is string => Boolean(m)))];
+}
+
+export interface GeminiSettings {
+  apiKey: string;
+  /** Optional model to try first. */
+  model?: string;
 }
 
 export interface CatalogModel {
@@ -51,12 +59,21 @@ interface Catalog {
   error?: string;
 }
 
-// Module-level caches: live for the lifetime of the server process.
+// In-memory caches for this browser tab. Reset when the API key changes.
+let cacheKey = "";
 let catalog: Catalog | null = null;
 let catalogPromise: Promise<Catalog> | null = null;
 const notFoundUntil = new Map<string, number>();
 
 /** Lists models that support generateContent, cached for an hour. Never throws. */
+function resetCachesIfKeyChanged(apiKey: string) {
+  if (cacheKey === apiKey) return;
+  cacheKey = apiKey;
+  catalog = null;
+  catalogPromise = null;
+  notFoundUntil.clear();
+}
+
 export async function getModelCatalog(ai: GoogleGenAI, force = false): Promise<Catalog> {
   const now = Date.now();
   if (!force && catalog) {
@@ -115,13 +132,13 @@ export interface ModelChain {
  * general "flash" models from the catalog. Models that 404'd recently are skipped.
  * If listing failed, the static chain is used as-is.
  */
-export async function resolveModelChain(ai: GoogleGenAI): Promise<ModelChain> {
+export async function resolveModelChain(ai: GoogleGenAI, override?: string): Promise<ModelChain> {
   const { models } = await getModelCatalog(ai);
   const now = Date.now();
   const skipped: ModelChain["skipped"] = [];
   const chain: string[] = [];
 
-  for (const id of modelCandidates()) {
+  for (const id of modelCandidates(override)) {
     const until = notFoundUntil.get(id);
     if (until && until > now) {
       skipped.push({ model: id, reason: "returned 404 recently" });
@@ -145,7 +162,7 @@ export async function resolveModelChain(ai: GoogleGenAI): Promise<ModelChain> {
   }
 
   // Never end up with nothing to try: fall back to the static chain.
-  if (chain.length === 0) chain.push(...modelCandidates());
+  if (chain.length === 0) chain.push(...modelCandidates(override));
 
   return { chain, skipped, discovered, catalogAvailable: Boolean(models) };
 }
@@ -155,16 +172,27 @@ function rememberNotFound(model: string) {
   catalog?.models?.delete(model);
 }
 
-/** Snapshot for the /api/models diagnostic endpoint. */
-export async function getModelReport(refresh = false) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) throw new GeminiError("missing_key", "GEMINI_API_KEY is not set");
+/**
+ * Diagnostics for the Settings screen: which models this key can use and the
+ * order parsing will try them in. Throws GeminiError (e.g. invalid_key).
+ */
+export async function getModelReport({ apiKey, model }: GeminiSettings, refresh = false) {
+  apiKey = apiKey.trim();
+  if (!apiKey) throw new GeminiError("missing_key", "No Gemini API key saved");
+  resetCachesIfKeyChanged(apiKey);
   const ai = new GoogleGenAI({ apiKey });
+  // Listing models is also the cheapest way to validate the key: surface auth errors.
+  try {
+    await ai.models.list({ config: { pageSize: 1, httpOptions: { timeout: LIST_TIMEOUT_MS } } });
+  } catch (err) {
+    const c = classifyError(err);
+    throw new GeminiError(c.kind, describe(err), c.status);
+  }
   const cat = await getModelCatalog(ai, refresh);
-  const resolved = await resolveModelChain(ai);
+  const resolved = await resolveModelChain(ai, model);
   const now = Date.now();
   return {
-    envModel: process.env.GEMINI_MODEL?.trim() || null,
+    modelOverride: model?.trim() || null,
     preferred: PREFERRED_MODELS,
     ...resolved,
     recentlyNotFound: [...notFoundUntil.entries()]
@@ -296,10 +324,12 @@ const KIND_PRIORITY: GeminiErrorKind[] = [
  * Returns the response text plus the model that produced it.
  */
 export async function generateWithFallback(
+  settings: GeminiSettings,
   request: Omit<GenerateContentParameters, "model">,
 ): Promise<{ text: string; model: string }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) throw new GeminiError("missing_key", "GEMINI_API_KEY is not set");
+  const apiKey = settings.apiKey.trim();
+  if (!apiKey) throw new GeminiError("missing_key", "No Gemini API key saved");
+  resetCachesIfKeyChanged(apiKey);
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: REQUEST_TIMEOUT_MS } });
   const started = Date.now();
@@ -307,7 +337,7 @@ export async function generateWithFallback(
   const failures: Classified[] = [];
   let last: { c: Classified; model: string; err: unknown } | null = null;
 
-  const { chain, skipped } = await resolveModelChain(ai);
+  const { chain, skipped } = await resolveModelChain(ai, settings.model);
   if (skipped.length) {
     console.info(`[gemini] skipping: ${skipped.map((s) => `${s.model} (${s.reason})`).join(", ")}`);
   }
@@ -375,26 +405,26 @@ export async function generateWithFallback(
   );
 }
 
-/** Hebrew, user-facing message + HTTP status for each failure kind. */
-export function userFacingError(kind: GeminiErrorKind): { message: string; status: number } {
+/** Hebrew, user-facing message for each failure kind. */
+export function userFacingError(kind: GeminiErrorKind): string {
   switch (kind) {
     case "missing_key":
-      return { status: 500, message: "מפתח GEMINI_API_KEY לא הוגדר בשרת. הוסיפו אותו לקובץ ‎.env.local והפעילו מחדש את השרת." };
+      return "לא נשמר מפתח Gemini API. פתחו את ההגדרות (⚙️) והדביקו את המפתח שלכם.";
     case "invalid_key":
-      return { status: 500, message: "מפתח ה-API של Gemini אינו תקין או שאין לו הרשאה. בדקו את GEMINI_API_KEY בקובץ ‎.env.local." };
+      return "מפתח ה-API של Gemini אינו תקין או שאין לו הרשאה. בדקו אותו בהגדרות (⚙️).";
     case "overloaded":
-      return { status: 503, message: "השרתים של Google עמוסים כרגע (ביקוש גבוה). ניסינו כמה פעמים וגם מודלים חלופיים — נסו שוב בעוד דקה." };
+      return "השרתים של Google עמוסים כרגע (ביקוש גבוה) או שהחיבור נכשל. ניסינו כמה פעמים וגם מודלים חלופיים — נסו שוב בעוד דקה.";
     case "rate_limited":
-      return { status: 429, message: "נשלחו יותר מדי בקשות בזמן קצר (מגבלת קצב של התוכנית החינמית). המתינו כדקה ונסו שוב." };
+      return "נשלחו יותר מדי בקשות בזמן קצר (מגבלת קצב של התוכנית החינמית). המתינו כדקה ונסו שוב.";
     case "quota_exceeded":
-      return { status: 429, message: "המכסה החינמית של Gemini נוצלה (כנראה המכסה היומית). נסו שוב מחר או הגדירו חיוב בחשבון Google AI Studio." };
+      return "המכסה החינמית של Gemini נוצלה (כנראה המכסה היומית). נסו שוב מחר או הגדירו חיוב בחשבון Google AI Studio.";
     case "model_not_found":
-      return { status: 502, message: "לא נמצא מודל Gemini זמין לחשבון שלכם. בדקו את GEMINI_MODEL בקובץ ‎.env.local (רשימת המודלים הזמינים: ‎/api/models)." };
+      return "לא נמצא מודל Gemini זמין למפתח שלכם. בדקו את המודל המועדף בהגדרות (⚙️), או השאירו אותו ריק.";
     case "bad_request":
-      return { status: 400, message: "Gemini דחה את הבקשה — ייתכן שהתמונה פגומה, גדולה מדי או בפורמט לא נתמך. נסו תמונה אחרת." };
+      return "Gemini דחה את הבקשה — ייתכן שהתמונה פגומה, גדולה מדי או בפורמט לא נתמך. נסו תמונה אחרת.";
     case "blocked":
-      return { status: 422, message: "Gemini לא החזיר תשובה עבור הקלט הזה (ייתכן שנחסם על ידי מסנני הבטיחות). נסו תמונה או טקסט אחרים." };
+      return "Gemini לא החזיר תשובה עבור הקלט הזה (ייתכן שנחסם על ידי מסנני הבטיחות). נסו תמונה או טקסט אחרים.";
     default:
-      return { status: 500, message: "שגיאה לא צפויה בעיבוד המתכון. נסו שוב." };
+      return "שגיאה לא צפויה בעיבוד המתכון. נסו שוב.";
   }
 }
